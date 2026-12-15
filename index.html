@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 
-  <link rel="stylesheet" href="styles.css?v=3">
+  <link rel="stylesheet" href="styles.css?v=4">
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
 </head>
@@ -35,7 +35,9 @@
       <button class="nav" data-tab="patterns">Weaknesses</button>
       <button class="nav" data-tab="openings">Opening lab</button>
       <button class="nav" data-tab="personalPuzzles">Mistake trainer</button>
-      <button class="nav" data-tab="dailyPuzzle">Daily puzzle</button>
+      <button class="nav" data-tab="dailyPuzzle">Puzzle training</button>
+      <button class="nav" data-tab="brilliants">Brilliant moves</button>
+      <button class="nav" data-tab="deepDive">Deep dive</button>
 
       <div class="sidebar-bottom">
         <div class="engine-status">
@@ -148,10 +150,9 @@
         <div id="trainerBoard"></div>
       </section>
 
-      <section id="dailyPuzzle" class="tab-content" style="display:none">
-        <h2>Daily puzzle</h2>
-        <div id="dailyPuzzleContent"></div>
-      </section>
+      <section id="dailyPuzzle" class="tab-content" style="display:none"><h2>Puzzle training</h2><div id="dailyPuzzleContent"></div></section>
+      <section id="brilliants" class="tab-content" style="display:none"><h2>Brilliant moves</h2><p class="eg-muted">Candidate brilliant moves identified in your analysed games.</p><div id="brilliantsContent"></div></section>
+      <section id="deepDive" class="tab-content" style="display:none"><h2>Deep dive</h2><p class="eg-muted">Your personal improvement plan based on your games.</p><div id="deepDiveContent"></div></section>
 
       <section id="gameReview" class="tab-content" style="display:none">
         <h2>Game review</h2>
@@ -168,6 +169,6 @@
     </main>
   </div>
 
-  <script src="app.js?v=3"></script>
+  <script src="app.js?v=4"></script>
 </body>
 </html>
