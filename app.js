@@ -1,25 +1,32 @@
 /* Endgame starter app. Chess.com archive API + Lichess opening explorer.
    Stockfish and AI are intentionally adapter points; see README for safe setup. */
 let stockfish = null;
+let engineReady = false;
+let engineQueue = Promise.resolve();
 
 function startStockfish() {
   stockfish = new Worker("./stockfish-19-lite-single.js");
 
+  stockfish.onmessage = (event) => {
+    const message = String(event.data);
+    console.log("Stockfish:", message);
+
+    if (message === "uciok") {
+      stockfish.postMessage("isready");
+    }
+
+    if (message === "readyok") {
+      engineReady = true;
+      console.log("Stockfish 19 is ready for game analysis.");
+    }
+  };
+
+  stockfish.onerror = (error) => {
+    console.error("Stockfish worker error:", error);
+    engineReady = false;
+  };
+
   stockfish.postMessage("uci");
-   stockfish.postMessage("isready");
-
-let testStarted = false;
-
-stockfish.onmessage = (event) => {
-  const message = String(event.data);
-  console.log("Stockfish:", message);
-
-  if (message === "readyok" && !testStarted) {
-    testStarted = true;
-    stockfish.postMessage("position startpos");
-    stockfish.postMessage("go depth 12");
-  }
-};
 }
 
 startStockfish();
