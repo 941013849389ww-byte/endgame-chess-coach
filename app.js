@@ -1,5 +1,18 @@
 /* Endgame starter app. Chess.com archive API + Lichess opening explorer.
    Stockfish and AI are intentionally adapter points; see README for safe setup. */
+let stockfish = null;
+
+function startStockfish() {
+  stockfish = new Worker("./stockfish-19-lite-single.js");
+
+  stockfish.postMessage("uci");
+
+  stockfish.onmessage = (event) => {
+    console.log("Stockfish:", event.data);
+  };
+}
+
+startStockfish();
 const $ = s => document.querySelector(s);
 let games = [], currentTab = "overview";
 const chess = window.Chess ? new Chess() : null;
