@@ -1,1526 +1,1889 @@
 /* =========================================================
    ENDGAME — CHESS.COM + STOCKFISH 19 + CHESSCHICKEN
-   Full app.js replacement.
+   Complete app.js replacement.
    Requires chess.js 0.10.3 and Stockfish files in repo root.
    ========================================================= */
 
 "use strict";
 
+/* ----------------------------- Configuration ----------------------------- */
+
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 
-let stockfish = null;
-let engineReady = false;
-let engineQueue = Promise.resolve();
-let engineDepth = 10;
-
-let games = [];
-let currentTab = "overview";
-let massAnalysisRunning = false;
-let massAnalysisResults = [];
-let mistakeQueue = [];
-let trainerIndex = 0;
-let trainerSolved = false;
-let practiceGame = null;
-let practiceHumanColor = "w";
-let practiceOpeningMoves = [];
-let practiceLevel = 5;
-let chatHistory = [];
-let currentReviewRows = [];
-let currentReviewGame = -1;
-
-const ARCHIVE = "https://api.chess.com/pub/player/";
-const OPENING_API = "https://explorer.lichess.ovh/lichess";
 const BOARD_IMAGE = "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcQkL3v28u3Kz-jd_OCEqRjvdli-vUejNgNS7BCEr9RMCg&s=10";
 const CHICKEN_IMAGE = "https://png.pngtree.com/png-vector/20240303/ourmid/pngtree-chicken-image-without-background-png-image_11890694.png";
+const REACTION_SHEET = "https://chesscom.shop/cdn/shop/files/accesories-sticker-sheet-reactions-00.jpg?v=1790005476";
 const PIECE_BASE = "https://raw.githubusercontent.com/lichess-org/lila/master/public/piece/rhosgfx/";
+const OPENING_API = "https://explorer.lichess.ovh/lichess";
+const CHESSCOM_API = "https://api.chess.com/pub";
 const GROQ_ENDPOINT = "https://api.groq.com/openai/v1/chat/completions";
 const GROQ_MODEL = "openai/gpt-oss-120b";
-const GROQ_API_KEY = "PASTE_YOUR_NEW_GROQ_KEY_HERE";
+const GROQ_API_KEY = "gsk_QT8UgL1DMjySjx16xSZ5WGdyb3FYQyAbHGJBuTMsMrs6ZGTDGBO";
 
-const moveCategories = ["Brilliant","Great","Best","Excellent","Good","Inaccuracy","Mistake","Blunder","Missed win"];
-const moveIcons = {"Brilliant":"✦","Great":"⬆","Best":"★","Excellent":"✓","Good":"●","Inaccuracy":"△","Mistake":"!","Blunder":"✕","Missed win":"⚑"};
-const categoryColors = {"Brilliant":"#26c6da","Great":"#16a085","Best":"#22c55e","Excellent":"#84cc16","Good":"#94a3b8","Inaccuracy":"#eab308","Mistake":"#f97316","Blunder":"#ef4444","Missed win":"#dc2626"};
+const STOCKFISH_JS = "./stockfish-19-lite-single.js";
 
-const POPULAR_OPENINGS = [
-  "Italian Game","Ruy Lopez","Sicilian Defense","French Defense","Caro-Kann Defense",
-  "Queen's Gambit","King's Indian Defense","London System","Scandinavian Defense",
-  "Pirc Defense","English Opening","Dutch Defense","Nimzo-Indian Defense",
-  "Grunfeld Defense","Vienna Game","Scotch Game","Four Knights Game",
-  "Alekhine Defense","Modern Defense","Bird's Opening"
-];
-
-const OPENING_LINES = {
-  "italian game":"e4 e5 Nf3 Nc6 Bc4",
-  "ruy lopez":"e4 e5 Nf3 Nc6 Bb5",
-  "sicilian defense":"e4 c5",
-  "french defense":"e4 e6 d4 d5",
-  "caro-kann defense":"e4 c6 d4 d5",
-  "queen's gambit":"d4 d5 c4",
-  "london system":"d4 d5 Bf4 Nf6 e3",
-  "scandinavian defense":"e4 d5",
-  "pirc defense":"e4 d6 d4 Nf6 Nc3 g6",
-  "english opening":"c4 e5",
-  "dutch defense":"d4 f5",
-  "nimzo-indian defense":"d4 Nf6 c4 e6 Nc3 Bb4",
-  "grunfeld defense":"d4 Nf6 c4 g6 Nc3 d5",
-  "vienna game":"e4 e5 Nc3",
-  "scotch game":"e4 e5 Nf3 Nc6 d4",
-  "four knights game":"e4 e5 Nf3 Nc6 Nc3 Nf6",
-  "ale khine defense":"e4 Nf6",
-  "modern defense":"e4 g6",
-  "king's indian defense":"d4 Nf6 c4 g6 Nc3 Bg7 e4 d6",
-  "bird's opening":"f4"
+const STORAGE = {
+  username: "endgameUsername",
+  games: "endgameGames",
+  puzzles: "endgamePersonalPuzzles",
+  settings: "endgameSettings"
 };
 
-function safeText(selector, value) {
-  const el = $(selector);
-  if (el) el.textContent = value;
+const PIECE_NAMES = {
+  p: "pawn", n: "knight", b: "bishop",
+  r: "rook", q: "queen", k: "king"
+};
+
+const PIECE_VALUES = {
+  p: 1, n: 3, b: 3.2, r: 5, q: 9, k: 0
+};
+
+/* ----------------------------- Application State ----------------------------- */
+
+let games = [];
+let analysedGames = [];
+let allMoveAnalyses = [];
+let personalPuzzles = [];
+let currentGame = null;
+let currentGameIndex = 0;
+let currentTrainerPuzzle = null;
+let currentTrainerGame = null;
+let currentTrainerPly = 0;
+let currentTrainerChess = null;
+let selectedTrainerSquare = null;
+let trainerLegalTargets = [];
+let dailyPuzzle = null;
+let dailyPuzzleChess = null;
+let dailyPuzzleMoves = [];
+let dailyPuzzleIndex = 0;
+let openingResults = [];
+let openingPractice = null;
+let chickenMessages = [];
+let stockfishReady = false;
+let stockfishWorker = null;
+let engineQueue = Promise.resolve();
+let engineRequestId = 0;
+let massAnalysisRunning = false;
+let activeTab = "dashboard";
+let selectedGameMoves = [];
+let gameBoardChess = null;
+let gameBoardPly = 0;
+let gameBoardOrientation = "white";
+
+let settings = {
+  depth: 14,
+  skill: 10,
+  username: localStorage.getItem(STORAGE.username) || ""
+};
+
+try {
+  const savedGames = JSON.parse(localStorage.getItem(STORAGE.games) || "[]");
+  if (Array.isArray(savedGames)) games = savedGames;
+} catch (_) {}
+
+try {
+  const savedPuzzles = JSON.parse(localStorage.getItem(STORAGE.puzzles) || "[]");
+  if (Array.isArray(savedPuzzles)) personalPuzzles = savedPuzzles;
+} catch (_) {}
+
+try {
+  settings = {
+    ...settings,
+    ...JSON.parse(localStorage.getItem(STORAGE.settings) || "{}")
+  };
+} catch (_) {}
+
+/* ----------------------------- Helpers ----------------------------- */
+
+function escapeHTML(value) {
+  return String(value ?? "").replace(/[&<>"']/g, ch => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#039;"
+  })[ch]);
 }
 
-function escapeHTML(s) {
-  return String(s ?? "").replace(/[&<>"']/g, c => ({
-    "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"
-  }[c]));
+function saveSettings() {
+  localStorage.setItem(STORAGE.settings, JSON.stringify(settings));
 }
 
-function yieldUI() {
-  return new Promise(resolve => setTimeout(resolve, 0));
-}
-
-function getSavedUsername() {
-  try { return localStorage.getItem("endgameUsername") || ""; }
-  catch { return ""; }
-}
-
-function saveUsername(v) {
-  try { localStorage.setItem("endgameUsername", v); }
-  catch {}
-}
-
-function pgnHeaders(pgn) {
-  const out = {};
-  for (const m of String(pgn || "").matchAll(/^\[([A-Za-z0-9_]+)\s+"((?:\\.|[^"])*)"\]/gm)) {
-    out[m[1]] = m[2].replace(/\\"/g, '"');
-  }
-  return out;
-}
-
-function slugToOpening(url) {
-  if (!url) return "";
+function saveGames() {
   try {
-    const slug = new URL(url).pathname.split("/").filter(Boolean).pop() || "";
-    return slug.replace(/[-_]+/g, " ").replace(/\b\w/g, c => c.toUpperCase());
-  } catch {
-    return "";
+    localStorage.setItem(STORAGE.games, JSON.stringify(games));
+  } catch (error) {
+    console.warn("Could not save games locally:", error);
   }
 }
 
-function pgnOpening(pgn) {
-  const h = pgnHeaders(pgn);
-  if (h.Opening && !/^ECO\s/i.test(h.Opening)) return h.Opening;
-
-  const fromUrl = slugToOpening(h.ECOUrl || h.OpeningUrl || h.URL);
-  if (fromUrl) return fromUrl;
-
-  const eco = h.ECO || "";
-  const known = ECO_NAMES[eco];
-  return known || (eco ? `Opening not identified (${eco})` : "Unclassified opening");
+function savePuzzles() {
+  try {
+    localStorage.setItem(STORAGE.puzzles, JSON.stringify(personalPuzzles));
+  } catch (error) {
+    console.warn("Could not save puzzles locally:", error);
+  }
 }
 
-const ECO_NAMES = {
-  B00:"King's Pawn Opening",B01:"Scandinavian Defense",B02:"Alekhine Defense",
-  B06:"Modern Defense",B07:"Pirc Defense",B10:"Caro-Kann Defense",
-  B12:"Caro-Kann Defense: Advance Variation",B20:"Sicilian Defense",
-  B30:"Sicilian Defense: Rossolimo Variation",B33:"Sicilian Defense: Sveshnikov Variation",
-  B40:"Sicilian Defense: French Variation",B50:"Sicilian Defense",
-  B51:"Sicilian Defense: Moscow Variation",B90:"Sicilian Defense: Najdorf Variation",
-  C00:"French Defense",C02:"French Defense: Advance Variation",C20:"King's Pawn Game",
-  C23:"Bishop's Opening",C25:"Vienna Game",C40:"King's Knight Opening",
-  C45:"Scotch Game",C50:"Italian Game",C51:"Evans Gambit",C53:"Italian Game",
-  C60:"Ruy Lopez",C65:"Ruy Lopez: Berlin Defense",D00:"Queen's Pawn Game",
-  D02:"Queen's Pawn Game: London System",D06:"Queen's Gambit",
-  D10:"Slav Defense",D20:"Queen's Gambit Accepted",D30:"Queen's Gambit Declined",
-  D35:"Queen's Gambit Declined",D40:"Queen's Gambit Declined: Semi-Tarrasch",
-  E00:"Catalan Opening",E20:"Nimzo-Indian Defense",E60:"King's Indian Defense",
-  E90:"King's Indian Defense",A04:"Réti Opening",A10:"English Opening",
-  A40:"Queen's Pawn Game",A80:"Dutch Defense"
-};
-
-function resultFor(g, username) {
-  const u = (username || "").toLowerCase();
-  const white = (g.white?.username || "").toLowerCase() === u;
-  const mine = white ? g.white : g.black;
-  const theirs = white ? g.black : g.white;
-  let result = "draw";
-
-  if (g.white?.result === "win") result = white ? "win" : "loss";
-  else if (g.black?.result === "win") result = white ? "loss" : "win";
-  else if (["checkmated","timeout","resigned","abandoned","kingofthehill","threecheck"].includes(mine?.result)) result = "loss";
-  else if (["checkmated","timeout","resigned","abandoned"].includes(theirs?.result)) result = "win";
-
-  return { white, result, opponent: theirs?.username || "Unknown" };
+function setText(selector, value) {
+  const element = $(selector);
+  if (element) element.textContent = value;
 }
 
-function loadPGN(pgn) {
-  const parsed = new Chess();
-  try { parsed.load_pgn(pgn); }
-  catch { throw new Error("Could not read this game's PGN."); }
-
-  const sans = parsed.history();
-  if (!sans.length) throw new Error("No readable moves were found in this PGN.");
-  return sans;
+function setHTML(selector, value) {
+  const element = $(selector);
+  if (element) element.innerHTML = value;
 }
 
-/* ----------------------------- Stockfish ----------------------------- */
+function showMessage(message, type = "info") {
+  let toast = $("#endgameToast");
+  if (!toast) {
+    toast = document.createElement("div");
+    toast.id = "endgameToast";
+    document.body.appendChild(toast);
+  }
+  toast.className = `endgame-toast ${type}`;
+  toast.textContent = message;
+  toast.classList.add("visible");
+  clearTimeout(showMessage.timer);
+  showMessage.timer = setTimeout(() => toast.classList.remove("visible"), 3500);
+}
+
+function sleep(ms) {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+function clamp(value, min, max) {
+  return Math.max(min, Math.min(max, value));
+}
+
+function formatDate(value) {
+  if (!value) return "Unknown date";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime())
+    ? String(value)
+    : date.toLocaleDateString();
+}
+
+function formatEval(value) {
+  if (value === null || value === undefined || !Number.isFinite(value)) {
+    return "—";
+  }
+  const pawns = value / 100;
+  return `${pawns > 0 ? "+" : ""}${pawns.toFixed(2)}`;
+}
+
+function playerColorForGame(game, username = settings.username) {
+  const white = (game.white?.username || game.white?.["@id"] || "").toLowerCase();
+  const black = (game.black?.username || game.black?.["@id"] || "").toLowerCase();
+  const target = String(username || "").toLowerCase();
+  if (white === target) return "w";
+  if (black === target) return "b";
+  return "w";
+}
+
+function gameResultForPlayer(game, color) {
+  const result = game.white?.result || "";
+  const blackResult = game.black?.result || "";
+  if (color === "w") {
+    if (result === "win") return "Win";
+    if (result === "checkmated" || result === "lose") return "Loss";
+  } else {
+    if (blackResult === "win") return "Win";
+    if (blackResult === "checkmated" || blackResult === "lose") return "Loss";
+  }
+  if (result === "agreed" || blackResult === "agreed") return "Draw";
+  return "—";
+}
+
+function safeChess() {
+  if (typeof Chess !== "function") {
+    showMessage("Chess.js did not load. Check the chess.js script in index.html.", "error");
+    return null;
+  }
+  return new Chess();
+}
+
+/* ----------------------------- Injected Styling ----------------------------- */
+
+(function injectEndgameStyles() {
+  if ($("#endgameInjectedStyles")) return;
+
+  const style = document.createElement("style");
+  style.id = "endgameInjectedStyles";
+  style.textContent = `
+    :root {
+      --eg-bg:#101419; --eg-panel:#191f26; --eg-panel2:#222a33;
+      --eg-text:#edf1f5; --eg-muted:#9ba8b5; --eg-accent:#d9a441;
+      --eg-border:rgba(255,255,255,.09); --eg-green:#59b987;
+      --eg-red:#e16f70; --eg-blue:#72aee6;
+    }
+    #endgameToast {
+      position:fixed; z-index:99999; bottom:22px; left:50%;
+      transform:translate(-50%,20px); opacity:0; pointer-events:none;
+      background:#26313b; color:white; padding:12px 18px;
+      border-radius:12px; box-shadow:0 8px 30px #0006;
+      transition:.2s; max-width:90vw; font-size:14px;
+    }
+    #endgameToast.visible {opacity:1; transform:translate(-50%,0)}
+    #endgameToast.error {background:#7d3338}
+    #endgameToast.success {background:#276448}
+    .eg-card,.weakness-card,.trainer-card,.stat-card,.opening-card {
+      background:var(--eg-panel); border:1px solid var(--eg-border);
+      border-radius:14px; padding:16px; color:var(--eg-text);
+    }
+    .eg-muted {color:var(--eg-muted)}
+    .eg-row {display:flex; gap:12px; flex-wrap:wrap; align-items:center}
+    .eg-grid {display:grid; grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px}
+    .eg-button,.eg-card button,.trainer-card button {
+      background:var(--eg-accent); color:#171717; border:0;
+      border-radius:9px; padding:9px 13px; font-weight:700; cursor:pointer;
+    }
+    .eg-button.secondary {background:var(--eg-panel2);color:var(--eg-text);border:1px solid var(--eg-border)}
+    .eg-button:disabled {opacity:.45;cursor:not-allowed}
+    .eg-progress {height:8px;background:#303943;border-radius:20px;overflow:hidden}
+    .eg-progress span {display:block;height:100%;background:var(--eg-accent);width:0;transition:width .2s}
+    .eg-board {
+      display:grid;grid-template-columns:repeat(8,1fr);width:min(100%,520px);
+      aspect-ratio:1;border:5px solid #342e29;border-radius:4px;overflow:hidden;
+      background:#ddd;
+    }
+    .eg-square {position:relative;display:grid;place-items:center;aspect-ratio:1;cursor:pointer}
+    .eg-square.light {background:#eee3cf}
+    .eg-square.dark {background:#9a7659}
+    .eg-square.selected {box-shadow:inset 0 0 0 4px #e8c34d}
+    .eg-square.target:after {content:"";position:absolute;width:25%;height:25%;border-radius:50%;background:#286b46aa}
+    .eg-square img {width:90%;height:90%;object-fit:contain;pointer-events:none;z-index:1}
+    .eg-square .coordinate {position:absolute;font-size:9px;left:3px;bottom:2px;color:#51483d;opacity:.7}
+    .eg-move-list {display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+    .eg-move {background:var(--eg-panel2);padding:5px 8px;border-radius:6px;font-size:13px}
+    .eg-badge {display:inline-block;padding:4px 8px;border-radius:6px;font-size:11px;font-weight:800}
+    .eg-badge.Best,.eg-badge.Brilliant {background:#225d46;color:#a9f1ca}
+    .eg-badge.Excellent {background:#285c70;color:#b9e8ff}
+    .eg-badge.Good {background:#3e6040;color:#d0f0c9}
+    .eg-badge.Inaccuracy {background:#806a2d;color:#ffe7a1}
+    .eg-badge.Mistake {background:#8c4d28;color:#ffd0a6}
+    .eg-badge.Blunder {background:#85363b;color:#ffd0d0}
+    .eg-sticker {width:34px;height:34px;object-fit:cover;object-position:center;border-radius:8px}
+    .eg-line {display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--eg-border)}
+    .eg-chat {position:fixed;right:20px;bottom:20px;z-index:9000}
+    .eg-chat-toggle {width:68px;height:68px;border:0;border-radius:50%;background:#e8c45b;cursor:pointer;box-shadow:0 6px 25px #0006}
+    .eg-chat-toggle img {width:90%;height:90%;object-fit:contain}
+    .eg-chat-panel {display:none;width:min(360px,calc(100vw - 32px));height:440px;background:var(--eg-panel);border:1px solid var(--eg-border);border-radius:16px;overflow:hidden;box-shadow:0 10px 40px #0008;margin-bottom:10px;color:var(--eg-text)}
+    .eg-chat-panel.open {display:flex;flex-direction:column}
+    .eg-chat-head {padding:12px;background:var(--eg-panel2);font-weight:800}
+    .eg-chat-log {padding:12px;overflow:auto;flex:1}
+    .eg-chat-msg {padding:9px 11px;border-radius:10px;background:var(--eg-panel2);margin:7px 0;white-space:pre-wrap;font-size:13px}
+    .eg-chat-msg.user {background:#465b6b}
+    .eg-chat-form {display:flex;padding:10px;gap:6px}
+    .eg-chat-form input {min-width:0;flex:1;background:#101419;color:white;border:1px solid var(--eg-border);border-radius:8px;padding:9px}
+    @media(max-width:650px) {
+      .eg-board {width:100%}
+      .eg-chat {right:12px;bottom:12px}
+      .eg-chat-toggle {width:58px;height:58px}
+    }
+  `;
+  document.head.appendChild(style);
+})();
+
+/* ----------------------------- Stockfish 19 ----------------------------- */
 
 function startStockfish() {
-  try {
-    stockfish = new Worker("./stockfish-19-lite-single.js");
-    stockfish.onmessage = e => {
-      const m = String(e.data);
-      if (m === "uciok") stockfish.postMessage("isready");
-      if (m === "readyok") {
-        engineReady = true;
-        console.log("Stockfish 19 is ready.");
-      }
-    };
-    stockfish.onerror = e => {
-      console.error("Stockfish error", e);
-      engineReady = false;
-    };
-    stockfish.postMessage("uci");
-  } catch (e) {
-    console.error("Could not start Stockfish", e);
-  }
+  if (stockfishWorker) return Promise.resolve();
+
+  return new Promise((resolve, reject) => {
+    try {
+      stockfishWorker = new Worker(STOCKFISH_JS);
+      const timeout = setTimeout(() => {
+        if (!stockfishReady) reject(new Error("Stockfish took too long to start."));
+      }, 20000);
+
+      stockfishWorker.onmessage = event => {
+        const line = typeof event.data === "string" ? event.data : "";
+        if (line.includes("uciok")) {
+          stockfishWorker.postMessage("isready");
+        }
+        if (line.includes("readyok")) {
+          stockfishReady = true;
+          clearTimeout(timeout);
+          console.info("Stockfish 19 is ready.");
+          resolve();
+        }
+      };
+
+      stockfishWorker.onerror = error => {
+        clearTimeout(timeout);
+        reject(error);
+      };
+
+      stockfishWorker.postMessage("uci");
+    } catch (error) {
+      reject(error);
+    }
+  });
 }
-startStockfish();
 
-function evaluatePosition(fen, depth = engineDepth, skillLevel = null) {
-  const run = () => new Promise((resolve, reject) => {
-    if (!engineReady || !stockfish) return reject(new Error("Stockfish is not ready yet."));
+function engineCommand(command, waitFor) {
+  return new Promise((resolve, reject) => {
+    if (!stockfishWorker || !stockfishReady) {
+      reject(new Error("Stockfish is not ready."));
+      return;
+    }
 
-    let score = null, done = false, timer;
+    const requestId = ++engineRequestId;
+    const lines = [];
+    const timeout = setTimeout(() => {
+      cleanup();
+      reject(new Error("Stockfish evaluation timed out."));
+    }, 45000);
 
-    const finish = (value, error) => {
-      if (done) return;
-      done = true;
-      stockfish.removeEventListener("message", handler);
-      clearTimeout(timer);
-      error ? reject(error) : resolve(value);
-    };
+    const previousHandler = stockfishWorker.onmessage;
 
-    const handler = e => {
-      const m = String(e.data);
-      if (m.startsWith("info") && m.includes("score")) {
-        const cp = m.match(/score cp (-?\d+)/);
-        const mate = m.match(/score mate (-?\d+)/);
-        if (cp) score = { type:"cp", value:Number(cp[1]) };
-        if (mate) score = { type:"mate", value:Number(mate[1]) };
+    function cleanup() {
+      clearTimeout(timeout);
+      stockfishWorker.onmessage = previousHandler;
+    }
+
+    stockfishWorker.onmessage = event => {
+      const line = typeof event.data === "string" ? event.data : "";
+      lines.push(line);
+      if (line.includes(waitFor)) {
+        cleanup();
+        resolve(lines);
       }
-      if (m.startsWith("bestmove")) finish({ score, bestmove:m.split(/\s+/)[1] });
     };
 
-    timer = setTimeout(() => finish(null, new Error("Stockfish timed out.")), 90000);
-    stockfish.addEventListener("message", handler);
-    stockfish.postMessage("setoption name Skill Level value " + Math.max(0, Math.min(20, Number(skillLevel ?? 20))));
-    stockfish.postMessage("position fen " + fen);
-    stockfish.postMessage("go depth " + depth);
+    stockfishWorker.postMessage(command);
+    engineCommand.lastRequest = requestId;
+  });
+}
+
+async function evaluatePosition(fen, depth = settings.depth) {
+  await startStockfish();
+  const queued = engineQueue.then(async () => {
+    await engineCommand("ucinewgame", "readyok").catch(() => []);
+    await engineCommand("isready", "readyok");
+    await engineCommand(`position fen ${fen}`, "readyok").catch(() => []);
+    const lines = await engineCommand(`go depth ${clamp(depth, 1, 25)}`, "bestmove");
+    return parseEngineOutput(lines);
   });
 
-  const result = engineQueue.then(run, run);
-  engineQueue = result.catch(() => {});
-  return result;
+  engineQueue = queued.catch(() => {});
+  return queued;
 }
 
-function scoreToCp(score) {
-  if (!score) return 0;
-  if (score.type === "mate") return Math.sign(score.value) * (10000 - Math.abs(score.value) * 10);
-  return score.value;
+function parseEngineOutput(lines) {
+  let best = null;
+  let bestMove = null;
+  let pv = [];
+  let depth = 0;
+
+  for (const line of lines) {
+    if (line.startsWith("info ")) {
+      const depthMatch = line.match(/\bdepth (\d+)/);
+      if (depthMatch) depth = Math.max(depth, Number(depthMatch[1]));
+
+      const scoreMatch = line.match(/\bscore (cp|mate) (-?\d+)/);
+      const pvMatch = line.match(/\bpv (.+)$/);
+
+      if (scoreMatch) {
+        const type = scoreMatch[1];
+        const value = Number(scoreMatch[2]);
+        const score = type === "mate"
+          ? (value > 0 ? 10000 - value : -10000 - value)
+          : value;
+        if (best === null || depth >= parseEngineOutput.bestDepth) {
+          best = score;
+          parseEngineOutput.bestDepth = depth;
+          if (pvMatch) pv = pvMatch[1].trim().split(/\s+/);
+        }
+      }
+    }
+
+    if (line.startsWith("bestmove ")) {
+      bestMove = line.split(/\s+/)[1] || null;
+    }
+  }
+
+  parseEngineOutput.bestDepth = 0;
+  return { score: best ?? 0, bestMove, pv, depth };
 }
 
-window.testEngine = async () => console.log("Stockfish test", await evaluatePosition(new Chess().fen(), 10));
+function evaluatePositionSafe(fen, depth) {
+  return evaluatePosition(fen, depth).catch(error => {
+    console.error(error);
+    return { score: 0, bestMove: null, pv: [], depth: 0, error: error.message };
+  });
+}
 
-function classifyMove(loss, best) {
-  if (best) return "Best";
-  if (loss <= 0.03) return "Best";
-  if (loss <= 0.08) return "Excellent";
-  if (loss <= 0.18) return "Good";
-  if (loss <= 0.35) return "Inaccuracy";
-  if (loss <= 0.80) return "Mistake";
+/* ----------------------------- Chess.com Importer ----------------------------- */
+
+async function fetchJSON(url) {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`Request failed (${response.status}): ${url}`);
+  return response.json();
+}
+
+function normalizeChessComGame(raw) {
+  return {
+    ...raw,
+    pgn: raw.pgn || "",
+    url: raw.url || "",
+    time_control: raw.time_control || "",
+    end_time: raw.end_time || 0,
+    rated: raw.rated ?? false,
+    time_class: raw.time_class || "unknown",
+    white: raw.white || {},
+    black: raw.black || {}
+  };
+}
+
+async function importChessComGames(username, onProgress = () => {}) {
+  const cleanUsername = String(username || "").trim();
+  if (!cleanUsername) throw new Error("Enter your Chess.com username.");
+
+  const archivesData = await fetchJSON(
+    `${CHESSCOM_API}/player/${encodeURIComponent(cleanUsername)}/games/archives`
+  );
+
+  const archives = archivesData.archives || [];
+  if (!archives.length) throw new Error("No public game archives were found.");
+
+  const imported = [];
+  const selectedArchives = archives.slice(-12);
+
+  for (let i = 0; i < selectedArchives.length; i++) {
+    onProgress(i + 1, selectedArchives.length);
+    try {
+      const data = await fetchJSON(selectedArchives[i]);
+      for (const raw of (data.games || [])) {
+        imported.push(normalizeChessComGame(raw));
+      }
+    } catch (error) {
+      console.warn("Could not import archive:", selectedArchives[i], error);
+    }
+  }
+
+  const unique = new Map();
+  for (const game of imported) {
+    const key = game.url || `${game.end_time}-${game.pgn.slice(0, 60)}`;
+    unique.set(key, game);
+  }
+
+  return [...unique.values()].sort((a, b) => b.end_time - a.end_time);
+}
+
+async function handleImportGames() {
+  const input = $("#chessUsername") || $("#usernameInput") || $("#username");
+  const username = (input?.value || settings.username || "").trim();
+
+  if (!username) {
+    showMessage("Enter your Chess.com username first.", "error");
+    return;
+  }
+
+  settings.username = username;
+  localStorage.setItem(STORAGE.username, username);
+  saveSettings();
+
+  const button = $("#importGamesBtn") || $("#importBtn");
+  if (button) {
+    button.disabled = true;
+    button.textContent = "Importing...";
+  }
+
+  try {
+    const imported = await importChessComGames(username, (done, total) => {
+      setText("#importStatus", `Importing archive ${done} of ${total}...`);
+      setText("#importProgressText", `${done}/${total}`);
+    });
+
+    games = imported;
+    saveGames();
+    showMessage(`Imported ${games.length} public games.`, "success");
+    renderGames();
+    renderDashboard();
+    renderOpeningLab();
+    setText("#importStatus", `Imported ${games.length} games.`);
+  } catch (error) {
+    console.error(error);
+    showMessage(error.message || "Could not import games.", "error");
+    setText("#importStatus", error.message);
+  } finally {
+    if (button) {
+      button.disabled = false;
+      button.textContent = "Import games";
+    }
+  }
+}
+
+function getGamePgn(game) {
+  return game?.pgn || "";
+}
+
+function parseGame(game) {
+  const chess = safeChess();
+  if (!chess) return null;
+  try {
+    const ok = chess.load_pgn(getGamePgn(game), { sloppy: true });
+    if (!ok) return null;
+    return chess;
+  } catch (error) {
+    console.warn("Could not parse PGN:", error);
+    return null;
+  }
+}
+
+function getGameHeaders(game) {
+  const chess = parseGame(game);
+  return chess ? chess.header() : {};
+}
+
+function getOpeningName(game) {
+  const headers = getGameHeaders(game);
+  return headers.Opening || headers.ECO || "Unknown opening";
+}
+
+function getPlayerName(game, color) {
+  return game?.[color]?.username ||
+    game?.[color]?.["@id"]?.split("/").pop() ||
+    headersName(game, color);
+}
+
+function headersName(game, color) {
+  const headers = getGameHeaders(game);
+  return headers[color === "white" ? "White" : "Black"] || "Unknown";
+}
+/* ----------------------------- Engine Evaluation Fix ----------------------------- */
+
+// UCI position and ucinewgame commands do not return readyok.
+// This evaluation function waits only for commands that produce a response.
+async function evaluatePosition(fen, depth = settings.depth) {
+  await startStockfish();
+
+  const queued = engineQueue.then(async () => {
+    stockfishWorker.postMessage("ucinewgame");
+    await engineCommand("isready", "readyok");
+    stockfishWorker.postMessage(`position fen ${fen}`);
+
+    const lines = await engineCommand(
+      `go depth ${clamp(depth, 1, 25)}`,
+      "bestmove"
+    );
+
+    return parseEngineOutput(lines);
+  });
+
+  engineQueue = queued.catch(() => {});
+  return queued;
+}
+
+/* ----------------------------- Move Quality Classification ----------------------------- */
+
+function classifyMove(loss, isBestMove = false, brilliant = false) {
+  if (brilliant) return "Brilliant";
+  if (isBestMove || loss <= 0.03) return "Best";
+  if (loss <= 0.10) return "Excellent";
+  if (loss <= 0.30) return "Good";
+  if (loss <= 1.00) return "Inaccuracy";
+  if (loss <= 2.00) return "Mistake";
   return "Blunder";
 }
 
-function getAccuracy(rows) {
-  if (!rows.length) return 0;
-  const avg = rows.reduce((s, m) => s + m.loss, 0) / rows.length;
-  return Math.max(0, Math.min(100, 100 - avg * 30));
-}
-
-function moveUci(m) {
-  return m.from + m.to + (m.promotion || "");
-}
-
-function describeMistake(m) {
-  const san = m.san || "the move";
-  const cp = m.loss || 0;
-  const best = m.bestmove || "the engine's suggested move";
-  const why = cp >= 1.5
-    ? "This gives up a large amount of evaluation. It may allow a tactical shot, leave material en prise, or expose your king."
-    : cp >= 0.7
-      ? "This noticeably worsens your position. The move likely misses an important threat, tactic, or defensive resource."
-      : cp >= 0.3
-        ? "This is a positional or tactical concession. A stronger move keeps more pressure, improves a piece, or prevents your opponent's plan."
-        : "This is a small inaccuracy. The alternative keeps a little more activity or control.";
-
-  return `You played ${san}. Stockfish prefers ${best}. The evaluation swing is about ${cp.toFixed(2)} pawns. ${why} Replay the position and look for forcing moves, undefended pieces, checks, captures and threats before choosing.`;
-}
-
-/* ----------------------------- Chess.com import ----------------------------- */
-
-async function loadGames(username) {
-  const status = $("#importStatus");
-  if (status) status.textContent = "Connecting to Chess.com public archives…";
-
-  const r = await fetch(ARCHIVE + encodeURIComponent(username.toLowerCase()) + "/games/archives");
-  if (!r.ok) throw new Error(r.status === 404 ? "Player or public game archives not found." : `Chess.com request failed (${r.status}).`);
-
-  const data = await r.json();
-  const archives = Array.isArray(data.archives) ? data.archives : [];
-  if (!archives.length) throw new Error("No public game archives found.");
-
-  const collected = [];
-  const recent = archives.slice(-12).reverse();
-
-  for (let i = 0; i < recent.length; i++) {
-    if (status) status.textContent = `Importing archive ${i + 1}/${recent.length}…`;
-    try {
-      const ar = await fetch(recent[i]);
-      if (ar.ok) {
-        const d = await ar.json();
-        collected.push(...(d.games || []));
-      }
-    } catch (e) {
-      console.warn(e);
-    }
-  }
-
-  return collected.sort((a, b) => (b.end_time || 0) - (a.end_time || 0)).slice(0, 500);
-}
-
-async function handleImport(e) {
-  e.preventDefault();
-  const username = $("#username")?.value.trim();
-  if (!username) return;
-
-  const btn = e.submitter || $("#usernameForm")?.querySelector('[type="submit"]');
-  if (btn) {
-    btn.disabled = true;
-    btn.textContent = "Importing…";
-  }
-
-  try {
-    const imported = await loadGames(username);
-    if (!imported.length) throw new Error("No games found in the most recent 12 archives.");
-
-    games = imported;
-    window.playerName = username;
-    saveUsername(username);
-    safeText("#profileName", username);
-    $("#connectPanel")?.classList.add("hidden");
-    $("#dashboard")?.classList.remove("hidden");
-    renderDashboard();
-    safeText("#importStatus", `Imported ${games.length} games.`);
-    if ($("#importStatus")) $("#importStatus").style.color = "";
-    buildChickenWidget();
-  } catch (err) {
-    safeText("#importStatus", err.message);
-    if ($("#importStatus")) $("#importStatus").style.color = "var(--red)";
-  } finally {
-    if (btn) {
-      btn.disabled = false;
-      btn.innerHTML = 'Import games <span>↗</span>';
-    }
-  }
-}
-
-if ($("#usernameForm")) $("#usernameForm").addEventListener("submit", handleImport);
-
-function restoreUsername() {
-  const saved = getSavedUsername();
-  if (saved && $("#username") && $("#usernameForm")) {
-    $("#username").value = saved;
-    setTimeout(() => $("#usernameForm")?.requestSubmit(), 0);
-  }
-}
-
-if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", restoreUsername);
-else restoreUsername();
-
-/* ----------------------------- Dashboard ----------------------------- */
-
-function renderDashboard() {
-  const stats = games.map(g => ({ g, ...resultFor(g, window.playerName) }));
-  const w = stats.filter(x => x.result === "win").length;
-  const d = stats.filter(x => x.result === "draw").length;
-  const l = stats.filter(x => x.result === "loss").length;
-
-  safeText("#gamesCount", games.length);
-  safeText("#winRate", Math.round(w / (games.length || 1) * 100) + "%");
-  safeText("#recordText", `${w} wins · ${d} draws · ${l} losses`);
-
-  const whites = stats.filter(x => x.white).length;
-  safeText("#favColor", whites > games.length / 2 ? "White" : whites < games.length / 2 ? "Black" : "Even");
-
-  if ($("#resultsBars")) {
-    $("#resultsBars").innerHTML = stats.slice(0, 24).reverse().map((x, i) =>
-      `<div class="bar-group"><div class="bar ${x.result}" style="height:${x.result === "win" ? 78 : x.result === "draw" ? 42 : 24}%"></div><small>${i + 1}</small></div>`
-    ).join("");
-  }
-
-  renderOpeningSummary(stats);
-
-  if ($("#focusList")) {
-    $("#focusList").innerHTML = `
-      <div class="focus-item"><b>Opening weaknesses</b><small>See which named openings give you the most trouble.</small></div>
-      <div class="focus-item"><b>Critical decisions</b><small>Find real mistakes and compare your move with Stockfish's best move.</small></div>
-      <div class="focus-item"><b>Personal practice</b><small>Turn your own mistakes into repeatable exercises.</small></div>
-      <div class="focus-item" style="margin-top:16px">
-        <h3>♟ Mass Game Analysis</h3>
-        <p class="muted">Analyse up to your 100 most recent games, with live progress.</p>
-        <button class="primary" id="massAnalyseButton" onclick="massAnalyse()" style="width:100%;padding:14px">✦ Analyse Last 100 Games</button>
-        <p class="muted" id="massAnalyseProgress" aria-live="polite">Stockfish ${engineReady ? "is ready." : "is starting…"}</p>
-        <div style="height:8px;background:var(--border,#333);border-radius:8px;overflow:hidden">
-          <div id="massAnalysisBar" style="height:100%;width:0%;background:#22c55e;transition:width .2s"></div>
-        </div>
-      </div>`;
-  }
-
-  renderGames();
-}
-
-function renderOpeningSummary(stats) {
-  const counts = {};
-  stats.forEach(x => {
-    const name = pgnOpening(x.g.pgn || "");
-    counts[name] ??= { n:0, w:0, l:0, d:0 };
-    counts[name].n++;
-    counts[name][x.result === "win" ? "w" : x.result === "loss" ? "l" : "d"]++;
-  });
-
-  const sorted = Object.entries(counts).sort((a, b) => (a[1].w / a[1].n) - (b[1].w / b[1].n));
-
-  if ($("#openingReport")) {
-    $("#openingReport").innerHTML = sorted.slice(0, 6).map(([name, v]) =>
-      `<div class="opening-row"><b>${escapeHTML(name)}</b><small>${v.n} games · ${Math.round(v.w / v.n * 100)}% wins · ${v.w}W ${v.d}D ${v.l}L</small></div>`
-    ).join("") || '<p class="muted">No opening data in PGN headers.</p>';
-  }
-}
-
-function renderGames() {
-  const target = $("#gamesTable");
-  if (!target) return;
-
-  const filter = $("#gameFilter")?.value || "all";
-
-  target.innerHTML = games.map((g, i) => ({ g, i, ...resultFor(g, window.playerName) }))
-    .filter(x => filter === "all" || x.result === filter)
-    .slice(0, 100)
-    .map(x => `
-      <tr>
-        <td><b>${escapeHTML(x.opponent)}</b><br><small>${new Date((x.g.end_time || 0) * 1000).toLocaleDateString()}</small></td>
-        <td>${x.white ? "White" : "Black"}</td>
-        <td class="result-${x.result}">${x.result.toUpperCase()}</td>
-        <td>${escapeHTML(pgnOpening(x.g.pgn || ""))}</td>
-        <td><button class="action-btn" onclick="openGame(${x.i})">Inspect ↗</button></td>
-      </tr>`
-    ).join("") || '<tr><td colspan="5" class="muted">No games match this filter.</td></tr>';
-}
-
-$("#gameFilter")?.addEventListener("change", renderGames);
-
-/* ----------------------------- Board renderer ----------------------------- */
-
-function renderMoveBoard(fen, move = null, flip = false, interactive = false) {
-  let board;
-  try { board = new Chess(fen); }
-  catch { board = new Chess(); }
-
-  const matrix = board.board();
-  const target = move?.uci?.slice(2, 4);
-  const category = move?.category;
-  let html = "";
-
-  for (let dr = 0; dr < 8; dr++) {
-    for (let dc = 0; dc < 8; dc++) {
-      const row = flip ? 7 - dr : dr;
-      const col = flip ? 7 - dc : dc;
-      const p = matrix[row][col];
-      const sq = "abcdefgh"[col] + (8 - row);
-      const hi = sq === target;
-      const key = p ? p.color + p.type.toUpperCase() : "";
-
-      const piece = p ? `
-        <img src="${PIECE_BASE}${key}.svg"
-          alt="${p.color === "w" ? "White" : "Black"} ${p.type}"
-          draggable="false"
-          onerror="this.style.display='none';this.nextElementSibling.style.display='block'"
-          style="width:88%;height:88%;object-fit:contain;z-index:2;pointer-events:none;filter:drop-shadow(0 1px 2px #0005)">
-        <span style="display:none;font-size:clamp(22px,6vw,42px);z-index:2">
-          ${p.color === "w"
-            ? ({k:"♔",q:"♕",r:"♖",b:"♗",n:"♘",p:"♙"}[p.type])
-            : ({k:"♚",q:"♛",r:"♜",b:"♝",n:"♞",p:"♟︎"}[p.type])}
-        </span>` : "";
-
-      html += `
-        <div class="eg-square" data-square="${sq}" style="
-          position:relative;display:flex;align-items:center;justify-content:center;
-          min-width:0;min-height:0;overflow:hidden;
-          background:${hi ? "rgba(244,190,45,.58)" : "transparent"};
-          box-shadow:${hi ? "inset 0 0 0 3px #f4be2d" : "none"};
-          cursor:${interactive ? "pointer" : "default"}">
-          ${piece}
-          ${hi && category ? `
-            <span style="position:absolute;top:2%;right:2%;width:28%;height:28%;
-              min-width:16px;min-height:16px;display:grid;place-items:center;
-              border-radius:50%;background:${categoryColors[category]};color:#111;
-              border:2px solid white;font-size:clamp(10px,2.4vw,15px);
-              font-weight:900;z-index:4">${moveIcons[category]}</span>` : ""}
-        </div>`;
-    }
-  }
-
-  return `
-    <div class="eg-board" style="position:relative;width:100%;max-width:440px;
-      aspect-ratio:1;margin:0 auto;border-radius:5px;overflow:hidden;
-      box-shadow:0 8px 24px #0005;background:#fff">
-      <img src="${BOARD_IMAGE}" alt="Chessboard" draggable="false"
-        onerror="this.style.display='none';this.parentElement.style.background='repeating-conic-gradient(#eee 0% 25%,#555 0% 50%) 50% / 25% 25%'"
-        style="position:absolute;inset:0;width:100%;height:100%;object-fit:fill;pointer-events:none">
-      <div class="eg-board-grid" style="position:absolute;inset:0;display:grid;
-        grid-template-columns:repeat(8,minmax(0,1fr));
-        grid-template-rows:repeat(8,minmax(0,1fr))">${html}</div>
-    </div>`;
-}
-
-/* ----------------------------- Full game analysis ----------------------------- */
-
-async function analysePGN(pgn, progress, depth = 10) {
-  if (!engineReady) throw new Error("Stockfish is still starting.");
-
-  const sans = loadPGN(pgn);
-  const replay = new Chess();
-  const rows = [];
-
-  for (let i = 0; i < sans.length; i++) {
-    const beforeFen = replay.fen();
-    const played = replay.move(sans[i]);
-    if (!played) continue;
-
-    const afterFen = replay.fen();
-    const uci = moveUci(played);
-    if (progress) progress(i + 1, sans.length);
-
-    const before = await evaluatePosition(beforeFen, depth);
-    const after = await evaluatePosition(afterFen, depth);
-    const beforeScore = scoreToCp(before.score);
-    const afterScore = -scoreToCp(after.score);
-    const loss = Math.max(0, (beforeScore - afterScore) / 100);
-
-    rows.push({
-      number:i+1,color:played.color,san:played.san,uci,beforeFen,afterFen,
-      bestmove:before.bestmove,loss,
-      category:classifyMove(loss, before.bestmove === uci)
-    });
-
-    await yieldUI();
-  }
-
-  return rows;
-}
-
-function countList(rows, color) {
-  const counts = Object.fromEntries(moveCategories.map(c => [c, 0]));
-  rows.filter(m => m.color === color).forEach(m => counts[m.category]++);
-
-  return moveCategories.map(c => `
-    <div style="display:flex;justify-content:space-between;padding:8px;
-      border-bottom:1px solid var(--border,#333);color:${categoryColors[c]}">
-      <span>${moveIcons[c]} ${c}</span><b>${counts[c]}</b>
-    </div>`).join("");
-}
-function renderReview(gameIndex, rows, selected = 0) {
-  const game = games[gameIndex];
-  const info = resultFor(game, window.playerName);
-  const mineColor = info.white ? "w" : "b";
-  const opp = mineColor === "w" ? "b" : "w";
-  const current = rows[selected];
-
-  currentReviewRows = rows;
-  currentReviewGame = gameIndex;
-
-  const fen = current ? current.afterFen : (rows[0]?.beforeFen || new Chess().fen());
-
-  $("#tabContent").innerHTML = `
-    <div class="tab-panel">
-      <div class="eyebrow">ENDGAME · GAME REVIEW</div>
-      <h2>${escapeHTML(game.white?.username)} vs ${escapeHTML(game.black?.username)}</h2>
-      <p class="muted">${escapeHTML(pgnOpening(game.pgn || ""))} · ${rows.length} moves evaluated</p>
-
-      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:15px;margin:20px 0">
-        <div class="focus-item">
-          <h3>You</h3>
-          <h2>${getAccuracy(rows.filter(m => m.color === mineColor)).toFixed(1)}%</h2>
-          <small>Estimated accuracy</small>
-          ${countList(rows, mineColor)}
-        </div>
-        <div class="focus-item">
-          <h3>${escapeHTML(info.opponent)}</h3>
-          <h2>${getAccuracy(rows.filter(m => m.color === opp)).toFixed(1)}%</h2>
-          <small>Estimated accuracy</small>
-          ${countList(rows, opp)}
-        </div>
-      </div>
-
-      <h3>Position review</h3>
-      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:20px;align-items:start">
-        <div>
-          <div id="reviewBoard">${renderMoveBoard(fen, current, !info.white)}</div>
-          <div style="display:flex;justify-content:space-between;margin:12px 0">
-            <button class="action-btn" id="previousMove" ${selected === 0 ? "disabled" : ""}>← Back</button>
-            <button class="action-btn" id="nextMove" ${selected >= rows.length - 1 ? "disabled" : ""}>Forward →</button>
-          </div>
-          <div class="focus-item" id="selectedMoveInfo">
-            ${current ? `
-              <h3>Move ${current.number} · ${escapeHTML(current.san)}</h3>
-              <h3 style="color:${categoryColors[current.category]}">${moveIcons[current.category]} ${current.category}</h3>
-              <p>Best move: <b>${escapeHTML(current.bestmove || "Unavailable")}</b></p>
-              <p>Estimated loss: ${current.loss.toFixed(2)} pawns</p>
-              <p>${escapeHTML(describeMistake(current))}</p>
-              <button class="primary" onclick="startTrainerFromMove(${gameIndex},${selected})">Practise this position</button>
-            ` : "No moves available."}
-          </div>
-        </div>
-
-        <div>
-          <h3>Move list</h3>
-          <div style="max-height:520px;overflow:auto;border:1px solid var(--border,#333);border-radius:8px">
-            ${rows.map((m, i) => `
-              <button class="review-move" data-move="${i}" style="
-                display:flex;justify-content:space-between;gap:8px;width:100%;
-                padding:10px;border:0;border-bottom:1px solid var(--border,#333);
-                background:${i === selected ? "var(--panel,#333)" : "transparent"};
-                color:inherit;text-align:left">
-                <span>${m.number}. ${m.color === mineColor ? "You" : "Opponent"} · <b>${escapeHTML(m.san)}</b></span>
-                <b style="color:${categoryColors[m.category]}">${moveIcons[m.category]} ${m.category}</b>
-              </button>`).join("")}
-          </div>
-        </div>
-      </div>
-
-      <button class="action-btn" style="margin-top:18px" onclick="openGame(${gameIndex})">← Back to game</button>
-    </div>`;
-
-  const go = i => {
-    if (i >= 0 && i < rows.length) renderReview(gameIndex, rows, i);
+function classifyMoveIcon(category) {
+  const icons = {
+    Brilliant: "!!",
+    Best: "★",
+    Excellent: "!",
+    Good: "✓",
+    Inaccuracy: "?!",
+    Mistake: "?",
+    Blunder: "??"
   };
-
-  $("#previousMove")?.addEventListener("click", () => go(selected - 1));
-  $("#nextMove")?.addEventListener("click", () => go(selected + 1));
-  $$(".review-move").forEach(b => b.addEventListener("click", () => go(Number(b.dataset.move))));
+  return icons[category] || "—";
 }
 
-window.openGame = i => {
-  const g = games[i];
-  if (!g) return;
+function getMoveLoss(before, after) {
+  // Scores are always from the perspective of the player to move.
+  // After the played move, the opponent is to move, so invert that score.
+  return Math.max(0, (before.score + after.score) / 100);
+}
 
-  showTab("games");
+function isMaterialSacrifice(chess, move) {
+  if (!move || !move.captured || move.captured === "p") return false;
 
-  $("#tabContent").innerHTML = `
-    <div class="tab-panel">
-      <div class="eyebrow">GAME INSPECTOR</div>
-      <h2>${escapeHTML(g.white?.username)} vs ${escapeHTML(g.black?.username)}</h2>
-      <p class="muted">${escapeHTML(pgnOpening(g.pgn || ""))} · ${new Date((g.end_time || 0) * 1000).toLocaleString()}</p>
-      <button class="primary" id="analyseButton">Deep Analyse with Stockfish</button>
-      <p class="muted" id="analysisProgress">Stockfish ${engineReady ? "ready" : "starting…"}</p>
-    </div>`;
-
-  $("#analyseButton").addEventListener("click", () => window.analyseGame(i));
-};
-
-window.analyseGame = async i => {
-  const btn = $("#analyseButton");
-  const p = $("#analysisProgress");
-  if (!btn || !p) return;
-
-  btn.disabled = true;
-  btn.textContent = "Analysing…";
+  const after = safeChess();
+  if (!after) return false;
 
   try {
-    const rows = await analysePGN(
-      games[i].pgn,
-      (n, t) => p.textContent = `Evaluating move ${n}/${t}…`,
-      10
-    );
-    renderReview(i, rows, 0);
-  } catch (e) {
-    p.textContent = e.message;
-    btn.disabled = false;
-    btn.textContent = "Try again";
+    after.load(chess.fen());
+    const played = after.move({
+      from: move.from,
+      to: move.to,
+      promotion: move.promotion || "q"
+    });
+    if (!played) return false;
+
+    const movedPiece = after.get(move.to);
+    if (!movedPiece || movedPiece.type === "p" || movedPiece.type === "k") {
+      return false;
+    }
+
+    const enemy = movedPiece.color === "w" ? "b" : "w";
+    const attackers = after.attackers(move.to, enemy);
+    return attackers.length > 0;
+  } catch (_) {
+    return false;
   }
-};
+}
 
-/* ----------------------------- Mass analysis ----------------------------- */
+function sameUciMove(move, uci) {
+  if (!move || !uci) return false;
+  const from = uci.slice(0, 2);
+  const to = uci.slice(2, 4);
+  const promotion = uci[4] || "";
+  return move.from === from &&
+    move.to === to &&
+    (move.promotion || "") === promotion;
+}
 
-async function analyseOwnMoves(pgn, mineColor, onMove, depth = 7) {
-  const sans = loadPGN(pgn);
-  const replay = new Chess();
-  const rows = [];
+function moveDescription(move) {
+  if (!move) return "Unknown move";
+  return `${move.color === "w" ? "White" : "Black"} played ${move.san}`;
+}
 
-  for (let i = 0; i < sans.length; i++) {
+function explainMove(category, loss, move, bestMove) {
+  const amount = `${loss.toFixed(2)} pawns`;
+
+  if (category === "Brilliant") {
+    return "A strong engine move that appears to offer material while creating a tactical opportunity. This is an Endgame heuristic, not Chess.com's official Brilliant classification.";
+  }
+  if (category === "Best") {
+    return "This matches the engine's top choice or is effectively equal to it.";
+  }
+  if (category === "Excellent") {
+    return "A very accurate move. The evaluation changed only slightly.";
+  }
+  if (category === "Good") {
+    return "A sound move that keeps most of the position's value.";
+  }
+  if (category === "Inaccuracy") {
+    return `This gave away about ${amount} compared with the engine's preferred continuation.`;
+  }
+  if (category === "Mistake") {
+    return `This lost about ${amount}. The engine preferred ${bestMove || "another continuation"}.`;
+  }
+  if (category === "Blunder") {
+    return `A serious error, losing about ${amount}. Look for the opponent's strongest reply.`;
+  }
+  return "The position was evaluated by Stockfish.";
+}
+
+/* ----------------------------- Analyse a Complete Game ----------------------------- */
+
+async function analyseSingleGame(game, options = {}) {
+  const chess = parseGame(game);
+  if (!chess) throw new Error("This game's PGN could not be read.");
+
+  const history = chess.history({ verbose: true });
+  const start = safeChess();
+  if (!start) throw new Error("Chess.js is unavailable.");
+
+  const playerColor = playerColorForGame(game);
+  const records = [];
+  const replay = start;
+
+  for (let i = 0; i < history.length; i++) {
+    const move = history[i];
     const beforeFen = replay.fen();
-    const played = replay.move(sans[i]);
-    if (!played) continue;
+    const beforeColor = replay.turn();
 
-    const afterFen = replay.fen();
-    const uci = moveUci(played);
-
-    if (played.color === mineColor) {
-      if (onMove) onMove(rows.length + 1);
-
-      const before = await evaluatePosition(beforeFen, depth);
-      const after = await evaluatePosition(afterFen, depth);
-      const loss = Math.max(0, (scoreToCp(before.score) + scoreToCp(after.score)) / 100);
-
-      rows.push({
-        number:i+1,color:played.color,san:played.san,uci,beforeFen,afterFen,
-        bestmove:before.bestmove,loss,
-        category:classifyMove(loss, before.bestmove === uci)
+    if (beforeColor === playerColor) {
+      const before = await evaluatePositionSafe(beforeFen, options.depth || settings.depth);
+      const played = replay.move({
+        from: move.from,
+        to: move.to,
+        promotion: move.promotion || "q"
       });
 
-      await yieldUI();
+      if (!played) continue;
+
+      const after = await evaluatePositionSafe(
+        replay.fen(),
+        options.depth || settings.depth
+      );
+
+      const loss = getMoveLoss(before, after);
+      const isBest = sameUciMove(move, before.bestMove);
+      const brilliant = isBest && isMaterialSacrifice(
+        (() => {
+          const temp = safeChess();
+          temp.load(beforeFen);
+          return temp;
+        })(),
+        move
+      );
+
+      const category = classifyMove(loss, isBest, brilliant);
+
+      records.push({
+        gameUrl: game.url || "",
+        gameDate: game.end_time || 0,
+        opening: getOpeningName(game),
+        playerColor,
+        ply: i,
+        moveNumber: move.moveNumber || Math.floor(i / 2) + 1,
+        san: move.san,
+        from: move.from,
+        to: move.to,
+        promotion: move.promotion || "",
+        fen: beforeFen,
+        afterFen: replay.fen(),
+        beforeScore: before.score,
+        afterScore: after.score,
+        loss,
+        category,
+        bestMove: before.bestMove,
+        bestLine: before.pv || [],
+        explanation: explainMove(category, loss, move, before.bestMove)
+      });
+    } else {
+      replay.move({
+        from: move.from,
+        to: move.to,
+        promotion: move.promotion || "q"
+      });
+    }
+
+    if (options.onProgress) {
+      options.onProgress(i + 1, history.length);
     }
   }
 
-  return rows;
+  return {
+    game,
+    playerColor,
+    opening: getOpeningName(game),
+    moves: records,
+    totalPlies: history.length
+  };
 }
 
-window.massAnalyse = async () => {
-  if (massAnalysisRunning) return;
-  if (!engineReady) {
-    alert("Stockfish is still starting. Wait a moment and try again.");
+async function analyseCurrentGame() {
+  const game = currentGame || games[currentGameIndex];
+  if (!game) {
+    showMessage("Select a game to analyse.", "error");
     return;
   }
+
+  const button = $("#analyseGameBtn");
+  if (button) {
+    button.disabled = true;
+    button.textContent = "Analysing...";
+  }
+
+  try {
+    const result = await analyseSingleGame(game, {
+      onProgress: (done, total) => {
+        setText("#analysisProgress", `Analysing move ${done} of ${total}...`);
+      }
+    });
+
+    currentGameAnalysis = result;
+    renderGameAnalysis(result);
+    showMessage("Game analysis complete.", "success");
+  } catch (error) {
+    console.error(error);
+    showMessage(error.message || "Game analysis failed.", "error");
+  } finally {
+    if (button) {
+      button.disabled = false;
+      button.textContent = "Analyse game";
+    }
+  }
+}
+
+let currentGameAnalysis = null;
+
+function renderGameAnalysis(result) {
+  const counts = countCategories(result.moves);
+  const target = $("#gameAnalysis") || $("#analysisResults") || $("#gameReview");
+  if (!target) return;
+
+  const rows = result.moves.map((item, index) => `
+    <div class="eg-line">
+      <div>
+        <strong>${item.moveNumber}${item.playerColor === "w" ? "." : "..."} ${escapeHTML(item.san)}</strong>
+        <span class="eg-muted"> ${escapeHTML(item.opening)}</span>
+        <div class="eg-muted">${escapeHTML(item.explanation)}</div>
+      </div>
+      <div style="text-align:right">
+        <span class="eg-badge ${item.category}">${item.category}</span>
+        <div class="eg-muted">${item.loss.toFixed(2)} pawns</div>
+      </div>
+    </div>
+  `).join("");
+
+  target.innerHTML = `
+    <div class="eg-grid">
+      ${Object.entries(counts).map(([name, count]) => `
+        <div class="stat-card">
+          <div class="eg-muted">${name}</div>
+          <strong style="font-size:25px">${count}</strong>
+        </div>
+      `).join("")}
+    </div>
+    <h3 style="margin-top:22px">Your moves</h3>
+    ${rows || "<p>No player moves were found.</p>"}
+  `;
+
+  renderMoveList(result.moves);
+}
+
+function countCategories(moves) {
+  const names = [
+    "Brilliant", "Best", "Excellent", "Good",
+    "Inaccuracy", "Mistake", "Blunder"
+  ];
+  const counts = Object.fromEntries(names.map(name => [name, 0]));
+  for (const move of moves || []) {
+    if (Object.prototype.hasOwnProperty.call(counts, move.category)) {
+      counts[move.category]++;
+    }
+  }
+  return counts;
+}
+
+/* ----------------------------- Mass Analysis / Weakness Scan ----------------------------- */
+
+function getWeaknessGroups(records) {
+  const groups = {
+    "Missed tactics": [],
+    "Blunders": [],
+    "Mistakes": [],
+    "Inaccuracies": [],
+    "Opening problems": [],
+    "Endgame problems": []
+  };
+
+  for (const item of records) {
+    if (item.category === "Blunder") groups.Blunders.push(item);
+    if (item.category === "Mistake") groups.Mistakes.push(item);
+    if (item.category === "Inaccuracy") groups.Inaccuracies.push(item);
+
+    if (item.moveNumber <= 12 && item.loss >= 0.3) {
+      groups["Opening problems"].push(item);
+    }
+    if (item.moveNumber >= 30 && item.loss >= 0.3) {
+      groups["Endgame problems"].push(item);
+    }
+    if (item.loss >= 1 && item.bestMove) {
+      groups["Missed tactics"].push(item);
+    }
+  }
+
+  return groups;
+}
+
+function summarizeWeaknesses(records) {
+  const groups = getWeaknessGroups(records);
+  const summaries = [];
+
+  for (const [name, items] of Object.entries(groups)) {
+    if (!items.length) continue;
+
+    const average = items.reduce((sum, item) => sum + item.loss, 0) / items.length;
+    summaries.push({
+      name,
+      count: items.length,
+      averageLoss: average,
+      examples: [...items].sort((a, b) => b.loss - a.loss).slice(0, 5)
+    });
+  }
+
+  return summaries.sort((a, b) =>
+    (b.count * b.averageLoss) - (a.count * a.averageLoss)
+  );
+}
+
+async function runWeaknessScan() {
   if (!games.length) {
-    alert("Import your Chess.com games first.");
+    showMessage("Import your Chess.com games first.", "error");
     return;
   }
+  if (massAnalysisRunning) return;
 
   massAnalysisRunning = true;
+  allMoveAnalyses = [];
+  analysedGames = [];
 
-  const batch = games.slice(0, 100);
-  const results = [];
-  const btn = $("#massAnalyseButton");
-  const progress = $("#massAnalyseProgress");
-  const bar = $("#massAnalysisBar");
-
-  if (btn) {
-    btn.disabled = true;
-    btn.textContent = "Scanning…";
+  const button = $("#weaknessScanBtn") || $("#analyseAllBtn");
+  if (button) {
+    button.disabled = true;
+    button.textContent = "Scanning...";
   }
-  if (bar) bar.style.width = "0%";
+
+  const progress = $("#weaknessProgress");
+  const bar = $("#weaknessProgressBar");
 
   try {
-    for (let i = 0; i < batch.length; i++) {
-      const game = batch[i];
-      const info = resultFor(game, window.playerName);
-      const color = info.white ? "w" : "b";
+    const sample = games.slice(0, 100);
 
-      if (progress) progress.textContent = `Game ${i + 1}/${batch.length} · ${info.opponent} · starting`;
-      await yieldUI();
+    for (let i = 0; i < sample.length; i++) {
+      const game = sample[i];
+      setText("#weaknessProgressText", `Analysing game ${i + 1} of ${sample.length}`);
+      if (progress) progress.style.display = "block";
+      if (bar) bar.style.width = `${((i + 1) / sample.length) * 100}%`;
 
       try {
-        const rows = await analyseOwnMoves(game.pgn, color, n => {
-          if (progress) progress.textContent = `Game ${i + 1}/${batch.length} · ${info.opponent} · your move ${n}`;
-        }, 7);
-
-        const counts = Object.fromEntries(moveCategories.map(c => [c, 0]));
-        rows.forEach(m => counts[m.category]++);
-
-        const mistakes = rows.filter(m =>
-          ["Inaccuracy", "Mistake", "Blunder", "Missed win"].includes(m.category)
-        );
-
-        results.push({
-          gameIndex:games.indexOf(game),
-          opening:pgnOpening(game.pgn || ""),
-          result:info.result,
-          opponent:info.opponent,
-          accuracy:getAccuracy(rows),
-          counts,
-          mistakes,
-          moves:rows.length
-        });
-      } catch (e) {
-        console.warn("Skipped game", i, e);
+        const result = await analyseSingleGame(game, { depth: settings.depth });
+        analysedGames.push(result);
+        allMoveAnalyses.push(...result.moves);
+      } catch (error) {
+        console.warn("Skipping game:", error);
       }
 
-      if (bar) bar.style.width = `${(i + 1) / batch.length * 100}%`;
-      await yieldUI();
+      if (i % 2 === 0) await sleep(20);
     }
 
-    massAnalysisResults = results;
-    mistakeQueue = results.flatMap(r =>
-      r.mistakes.map(m => ({
-        ...m,
-        gameIndex:r.gameIndex,
-        opponent:r.opponent,
-        opening:r.opening
-      }))
-    ).sort((a, b) => b.loss - a.loss);
+    personalPuzzles = allMoveAnalyses
+      .filter(item => item.loss >= 0.3)
+      .sort((a, b) => b.loss - a.loss)
+      .map((item, index) => ({
+        ...item,
+        id: `${item.gameDate}-${item.ply}-${index}`,
+        solved: false
+      }));
 
-    renderMassResults(results);
-    if (progress) progress.textContent = `Finished: ${results.length} games analysed.`;
-  } catch (e) {
-    if (progress) progress.textContent = e.message;
+    savePuzzles();
+    renderWeaknessReport();
+    renderPersonalPuzzles();
+    renderStatistics();
+    showMessage("Your weakness scan is complete.", "success");
+  } catch (error) {
+    console.error(error);
+    showMessage(error.message || "Weakness scan failed.", "error");
   } finally {
     massAnalysisRunning = false;
-    const b = $("#massAnalyseButton");
-    if (b) {
-      b.disabled = false;
-      b.textContent = "✦ Analyse Last 100 Games";
+    if (button) {
+      button.disabled = false;
+      button.textContent = "Scan my games";
     }
+    setText("#weaknessProgressText", `Analysed ${analysedGames.length} games.`);
   }
-};
-
-function renderMassResults(results) {
-  const total = results.length;
-  const all = results.flatMap(r => r.mistakes);
-  const sum = results.reduce((s, r) => s + r.moves, 0);
-  const counts = Object.fromEntries(moveCategories.map(c =>
-    [c, results.reduce((s, r) => s + r.counts[c], 0)]
-  ));
-  const avg = total ? results.reduce((s, r) => s + r.accuracy, 0) / total : 0;
-
-  const opening = {};
-  results.forEach(r => {
-    opening[r.opening] ??= { n:0, loss:0, mistakes:0 };
-    opening[r.opening].n++;
-    opening[r.opening].loss += r.accuracy;
-    opening[r.opening].mistakes += r.mistakes.length;
-  });
-
-  const weak = Object.entries(opening)
-    .filter(([, v]) => v.n >= 2)
-    .map(([name, v]) => ({ name, ...v, accuracy:v.loss / v.n }))
-    .sort((a, b) => a.accuracy - b.accuracy)
-    .slice(0, 8);
-
-  const worst = all.sort((a, b) => b.loss - a.loss).slice(0, 20);
-
-  $("#tabContent").innerHTML = `
-    <div class="tab-panel">
-      <div class="eyebrow">ENDGAME · WEAKNESS REPORT</div>
-      <h2>What is costing you games.</h2>
-      <p class="muted">Stockfish depth 7 · Your moves only · Estimated engine accuracy (not Chess.com accuracy).</p>
-
-      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px;margin:20px 0">
-        <div class="focus-item"><small>Games analysed</small><h2>${total}</h2></div>
-        <div class="focus-item"><small>Average accuracy</small><h2>${avg.toFixed(1)}%</h2></div>
-        <div class="focus-item"><small>Mistakes + blunders</small><h2>${counts.Mistake + counts.Blunder}</h2></div>
-        <div class="focus-item"><small>Inaccuracies</small><h2>${counts.Inaccuracy}</h2></div>
-      </div>
-
-      <p class="muted">${sum.toLocaleString()} of your moves evaluated. The list below contains actual positions from your games.</p>
-
-      <h3>Move breakdown</h3>
-      <div class="focus-item">
-        ${moveCategories.map(c => `
-          <div style="display:flex;justify-content:space-between;padding:8px;border-bottom:1px solid var(--border,#333);color:${categoryColors[c]}">
-            <span>${moveIcons[c]} ${c}</span><b>${counts[c]}</b>
-          </div>`).join("")}
-      </div>
-
-      <h3 style="margin-top:24px">Examples of mistakes from your games</h3>
-      ${worst.length ? worst.map((m, i) => `
-        <div class="focus-item" style="margin:12px 0">
-          <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap">
-            <b>${escapeHTML(m.opponent)} · ${escapeHTML(m.opening)}</b>
-            <b style="color:${categoryColors[m.category]}">${m.category} · −${m.loss.toFixed(2)}</b>
-          </div>
-          <p>You played <b>${escapeHTML(m.san)}</b>; Stockfish preferred <b>${escapeHTML(m.bestmove || "unavailable")}</b>.</p>
-          <p class="muted">${escapeHTML(describeMistake(m))}</p>
-          <button class="action-btn" onclick="openMistakeInGame(${m.gameIndex},${m.number - 1})">See position & review ↗</button>
-          <button class="action-btn" onclick="addMistakeToTrainer(${i})">Practise this mistake</button>
-        </div>`).join("") : '<p class="muted">No significant mistakes were detected in the analysed moves.</p>'}
-
-      <h3 style="margin-top:24px">Opening struggles</h3>
-      ${weak.length ? weak.map(o => `
-        <div class="opening-row">
-          <b>${escapeHTML(o.name)}</b>
-          <small>${o.n} games · ${o.accuracy.toFixed(1)}% average estimated accuracy · ${o.mistakes} inaccuracies/mistakes/blunders</small>
-        </div>`).join("") : '<p class="muted">Not enough repeated opening samples yet.</p>'}
-
-      <button class="primary" onclick="showTab('trainer')" style="margin-top:20px">Train these mistakes</button>
-    </div>`;
 }
 
-window.openMistakeInGame = async (gameIndex, ply) => {
-  try {
-    const rows = await analysePGN(games[gameIndex].pgn, null, 8);
-    const idx = rows.findIndex(r => r.number === ply + 1);
-    showTab("games");
-    renderReview(gameIndex, rows, Math.max(0, idx));
-  } catch (e) {
-    alert(e.message);
+function renderWeaknessReport() {
+  const target = $("#weaknessReport") || $("#weaknessResults") || $("#weaknessContent");
+  if (!target) return;
+
+  const summaries = summarizeWeaknesses(allMoveAnalyses);
+  if (!summaries.length) {
+    target.innerHTML = "<p>No significant recurring weaknesses were found in the analysed games.</p>";
+    return;
   }
-};
 
-window.addMistakeToTrainer = i => {
-  const m = mistakeQueue[i];
-  if (!m) return;
-  trainerQueueSet([m]);
-  showTab("trainer");
-};
+  target.innerHTML = summaries.map(summary => `
+    <section class="weakness-card" style="margin:12px 0">
+      <div class="eg-row" style="justify-content:space-between">
+        <h3>${escapeHTML(summary.name)}</h3>
+        <span class="eg-badge Mistake">${summary.count} examples</span>
+      </div>
+      <p class="eg-muted">Average evaluation loss: ${summary.averageLoss.toFixed(2)} pawns.</p>
+      ${summary.examples.map(item => `
+        <div class="eg-line">
+          <div>
+            <strong>Move ${item.moveNumber}: ${escapeHTML(item.san)}</strong>
+            <div class="eg-muted">${escapeHTML(item.opening)}</div>
+            <div class="eg-muted">${escapeHTML(item.explanation)}</div>
+          </div>
+          <div style="text-align:right">
+            <span class="eg-badge ${item.category}">${item.category}</span>
+            <div class="eg-muted">${item.loss.toFixed(2)}</div>
+            <button class="eg-button secondary" onclick="openPuzzleById('${escapeHTML(item.gameDate + "-" + item.ply)}')">Study</button>
+          </div>
+        </div>
+      `).join("")}
+    </section>
+  `).join("");
+}
 
-/* ----------------------------- Mistake trainer ----------------------------- */
+function openPuzzleById(partialId) {
+  const puzzle = personalPuzzles.find(item =>
+    String(item.id).startsWith(partialId)
+  ) || personalPuzzles.find(item =>
+    String(item.gameDate) === String(partialId).split("-")[0] &&
+    String(item.ply) === String(partialId).split("-")[1]
+  );
 
-function trainerQueueSet(items) {
-  mistakeQueue = items.slice();
-  trainerIndex = 0;
-  trainerSolved = false;
+  if (!puzzle) {
+    showMessage("That position is no longer in the puzzle queue.", "error");
+    return;
+  }
+
+  startTrainerPuzzle(puzzle);
+}
+/* ----------------------------- Chessboard Rendering ----------------------------- */
+
+function pieceImage(piece) {
+  if (!piece) return "";
+  const color = piece.color === "w" ? "w" : "b";
+  const name = PIECE_NAMES[piece.type];
+  return `${PIECE_BASE}${color}${name}.svg`;
+}
+
+function renderBoard(chess, options = {}) {
+  if (!chess) return "";
+  const orientation = options.orientation || "white";
+  const selected = options.selected || null;
+  const targets = options.targets || [];
+  const interactive = Boolean(options.interactive);
+  const files = orientation === "black"
+    ? ["h", "g", "f", "e", "d", "c", "b", "a"]
+    : ["a", "b", "c", "d", "e", "f", "g", "h"];
+  const ranks = orientation === "black"
+    ? [1, 2, 3, 4, 5, 6, 7, 8]
+    : [8, 7, 6, 5, 4, 3, 2, 1];
+
+  let html = `<div class="eg-board" style="background-image:url('${BOARD_IMAGE}');background-size:cover">`;
+
+  ranks.forEach((rank, row) => {
+    files.forEach((file, col) => {
+      const square = `${file}${rank}`;
+      const piece = chess.get(square);
+      const light = (row + col) % 2 === 0;
+      const isSelected = selected === square;
+      const isTarget = targets.includes(square);
+
+      html += `
+        <div class="eg-square ${light ? "light" : "dark"} ${isSelected ? "selected" : ""} ${isTarget ? "target" : ""}"
+          data-square="${square}" ${interactive ? 'role="button" tabindex="0"' : ""}>
+          ${piece ? `<img draggable="false" alt="${piece.color}${piece.type}" src="${pieceImage(piece)}">` : ""}
+          ${col === 0 ? `<span class="coordinate">${rank}</span>` : ""}
+          ${row === 7 ? `<span class="coordinate" style="left:auto;right:3px;top:2px;bottom:auto">${file}</span>` : ""}
+        </div>`;
+    });
+  });
+
+  html += "</div>";
+  return html;
+}
+
+function bindBoardClicks(container, callback) {
+  if (!container) return;
+  container.querySelectorAll(".eg-square").forEach(square => {
+    square.addEventListener("click", () => callback(square.dataset.square));
+    square.addEventListener("keydown", event => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        callback(square.dataset.square);
+      }
+    });
+  });
+}
+
+function renderStaticGameBoard(chess, orientation = "white", targetSelector = "#gameBoard") {
+  const target = $(targetSelector);
+  if (!target) return;
+  target.innerHTML = renderBoard(chess, { orientation });
+}
+
+/* ----------------------------- Trainer Board ----------------------------- */
+
+function startTrainerPuzzle(puzzle) {
+  if (!puzzle) return;
+  currentTrainerPuzzle = puzzle;
+  selectedTrainerSquare = null;
+  trainerLegalTargets = [];
+
+  currentTrainerChess = safeChess();
+  if (!currentTrainerChess) return;
+
+  try {
+    currentTrainerChess.load(puzzle.fen);
+  } catch (_) {
+    showMessage("This puzzle position could not be loaded.", "error");
+    return;
+  }
+
+  const game = games.find(item => item.url === puzzle.gameUrl) ||
+    games.find(item => item.end_time === puzzle.gameDate);
+  currentTrainerGame = game || null;
+  currentTrainerPly = puzzle.ply || 0;
+
+  renderTrainer();
+  const tab = $("#trainer") || $("#mistakeTrainer");
+  if (tab) tab.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+function renderTrainer() {
+  const target = $("#trainerBoard") || $("#mistakeBoard") || $("#personalPuzzleBoard");
+  if (!target || !currentTrainerChess || !currentTrainerPuzzle) return;
+
+  const orientation = currentTrainerPuzzle.playerColor === "b" ? "black" : "white";
+
+  target.innerHTML = `
+    <div class="trainer-card">
+      <div class="eg-row" style="justify-content:space-between">
+        <strong>Personal mistake puzzle</strong>
+        <span class="eg-badge ${currentTrainerPuzzle.category || "Mistake"}">
+          ${escapeHTML(currentTrainerPuzzle.category || "Study")}
+        </span>
+      </div>
+      <p class="eg-muted">Find the strongest move in this position.</p>
+      ${renderBoard(currentTrainerChess, {
+        orientation,
+        selected: selectedTrainerSquare,
+        targets: trainerLegalTargets,
+        interactive: true
+      })}
+      <div class="eg-move-list">
+        <span class="eg-move">Your move: ${escapeHTML(currentTrainerPuzzle.san || "—")}</span>
+        <span class="eg-move">Best move: ${escapeHTML(currentTrainerPuzzle.bestMove || "—")}</span>
+      </div>
+      <p id="trainerFeedback" class="eg-muted"></p>
+      <div class="eg-row" style="margin-top:12px">
+        <button class="eg-button" id="trainerTryBtn">Try yourself</button>
+        <button class="eg-button secondary" id="trainerHintBtn">Hint</button>
+        <button class="eg-button secondary" id="trainerShowBtn">Show best move</button>
+        <button class="eg-button secondary" id="trainerLineBtn">Show line</button>
+        <button class="eg-button secondary" id="trainerNextBtn">Next puzzle</button>
+      </div>
+    </div>
+  `;
+
+  bindBoardClicks(target, onTrainerSquareClick);
+  $("#trainerHintBtn")?.addEventListener("click", showTrainerHint);
+  $("#trainerShowBtn")?.addEventListener("click", showTrainerBestMove);
+  $("#trainerLineBtn")?.addEventListener("click", showTrainerLine);
+  $("#trainerNextBtn")?.addEventListener("click", nextTrainerPuzzle);
+  $("#trainerTryBtn")?.addEventListener("click", () => {
+    setText("#trainerFeedback", "Select one of your pieces, then choose a highlighted destination square.");
+  });
+}
+
+function onTrainerSquareClick(square) {
+  if (!currentTrainerChess || !currentTrainerPuzzle) return;
+
+  const piece = currentTrainerChess.get(square);
+
+  if (selectedTrainerSquare) {
+    const move = currentTrainerChess.move({
+      from: selectedTrainerSquare,
+      to: square,
+      promotion: "q"
+    });
+
+    if (move) {
+      const playedUci = `${move.from}${move.to}${move.promotion || ""}`;
+      const correct = playedUci === currentTrainerPuzzle.bestMove;
+
+      if (correct) {
+        setText("#trainerFeedback", `Correct! ${move.san} is Stockfish's top move.`);
+        showMessage("Puzzle solved!", "success");
+        currentTrainerPuzzle.solved = true;
+        savePuzzles();
+      } else {
+        currentTrainerChess.undo();
+        setText("#trainerFeedback", "That move is legal, but it isn't the engine's top move. Try again.");
+      }
+
+      selectedTrainerSquare = null;
+      trainerLegalTargets = [];
+      renderTrainer();
+      return;
+    }
+  }
+
+  if (piece && piece.color === currentTrainerChess.turn()) {
+    selectedTrainerSquare = square;
+    trainerLegalTargets = currentTrainerChess.moves({
+      square,
+      verbose: true
+    }).map(move => move.to);
+  } else {
+    selectedTrainerSquare = null;
+    trainerLegalTargets = [];
+  }
+
   renderTrainer();
 }
 
-window.startTrainerFromMove = (gameIndex, rowIndex) => {
-  const row = currentReviewRows[rowIndex];
-  if (!row) return;
+function showTrainerHint() {
+  if (!currentTrainerPuzzle) return;
+  const move = currentTrainerPuzzle.bestMove || "";
+  setText("#trainerFeedback",
+    move.length >= 4
+      ? `Hint: move a piece from ${move.slice(0, 2)} to ${move.slice(2, 4)}.`
+      : "Try to find a forcing move."
+  );
+}
 
-  const item = {
-    ...row,
-    gameIndex,
-    opponent:resultFor(games[gameIndex], window.playerName).opponent,
-    opening:pgnOpening(games[gameIndex].pgn || "")
-  };
+function showTrainerBestMove() {
+  if (!currentTrainerPuzzle) return;
+  const move = currentTrainerPuzzle.bestMove || "Unknown";
+  setText("#trainerFeedback", `Stockfish's top move is ${move}.`);
+}
 
-  trainerQueueSet([item]);
-  showTab("trainer");
-};
+function showTrainerLine() {
+  if (!currentTrainerPuzzle) return;
 
-function renderTrainer() {
-  const m = mistakeQueue[trainerIndex];
+  const line = currentTrainerPuzzle.bestLine || [];
+  const best = currentTrainerPuzzle.bestMove;
+  const text = line.length
+    ? line.slice(0, 8).join(" ")
+    : best || "No continuation was saved.";
 
-  if (!m) {
-    $("#tabContent").innerHTML = `
-      <div class="tab-panel">
-        <h2>Mistake trainer</h2>
-        <p>No mistakes loaded yet. Run Mass Analysis or open a game review and select “Practise this position”.</p>
-        <button class="primary" onclick="showTab('overview')">Go to dashboard</button>
-      </div>`;
+  setText("#trainerFeedback", `Engine line: ${text}`);
+}
+
+function nextTrainerPuzzle() {
+  const queue = personalPuzzles.filter(item => !item.solved);
+  if (!queue.length) {
+    showMessage("You've completed your current personal puzzle queue.", "success");
+    return;
+  }
+  const next = queue[0];
+  startTrainerPuzzle(next);
+}
+
+function renderPersonalPuzzles() {
+  const target = $("#personalPuzzles") || $("#personalPuzzleList");
+  if (!target) return;
+
+  const unsolved = personalPuzzles.filter(item => !item.solved);
+  if (!unsolved.length) {
+    target.innerHTML = "<p class='eg-muted'>No personal puzzles yet. Run a weakness scan to create puzzles from your mistakes.</p>";
     return;
   }
 
-  trainerSolved = false;
-  const chess = new Chess(m.beforeFen);
-
-  $("#tabContent").innerHTML = `
-    <div class="tab-panel">
-      <div class="eyebrow">PERSONALISED MISTAKE TRAINER</div>
-      <h2>Find the better move.</h2>
-      <p class="muted">From your game against ${escapeHTML(m.opponent || "your opponent")} · ${escapeHTML(m.opening || "")}</p>
-
-      <div class="focus-item">
-        <b>Original move:</b> ${escapeHTML(m.san)} ·
-        <b style="color:${categoryColors[m.category]}">${m.category}</b>
-        <p class="muted">Find a stronger move in this exact position. Click a piece, then a destination square.</p>
+  target.innerHTML = `
+    <p class="eg-muted">${unsolved.length} positions waiting to be practised.</p>
+    ${unsolved.slice(0, 40).map((item, index) => `
+      <div class="eg-line">
+        <div>
+          <strong>${index + 1}. ${escapeHTML(item.category || "Study")} — ${escapeHTML(item.san || "Position")}</strong>
+          <div class="eg-muted">${escapeHTML(item.opening || "Unknown opening")} · ${item.loss.toFixed(2)} pawns lost</div>
+        </div>
+        <button class="eg-button secondary" data-puzzle-index="${index}">Solve</button>
       </div>
-
-      <div id="trainerBoard">${renderMoveBoard(m.beforeFen, null, false, true)}</div>
-      <p id="trainerFeedback" class="muted" aria-live="polite">Your turn. Find the best move.</p>
-
-      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
-        <button class="action-btn" id="trainerHint">Hint</button>
-        <button class="action-btn" id="trainerSolution">Show best move</button>
-        <button class="primary" id="trainerNext">Next mistake</button>
-      </div>
-    </div>`;
-
-  let selected = null;
-  const legal = chess.moves({ verbose:true });
-  const grid = $("#trainerBoard .eg-board-grid");
-
-  grid?.addEventListener("click", async e => {
-    if (trainerSolved) return;
-
-    const cell = e.target.closest("[data-square]");
-    if (!cell) return;
-
-    const sq = cell.dataset.square;
-    const piece = chess.get(sq);
-
-    if (!selected) {
-      if (piece && piece.color === chess.turn()) {
-        selected = sq;
-        $("#trainerFeedback").textContent = `Selected ${sq}. Choose a destination.`;
-      }
-      return;
-    }
-
-    const move = legal.find(x => x.from === selected && x.to === sq);
-
-    if (!move) {
-      selected = piece && piece.color === chess.turn() ? sq : null;
-      $("#trainerFeedback").textContent = selected ? `Selected ${sq}. Choose a destination.` : "That is not a legal move.";
-      return;
-    }
-
-    const uci = move.from + move.to + (move.promotion || "");
-    const best = (m.bestmove || "").slice(0, 4);
-
-    if (uci === best) {
-      trainerSolved = true;
-      $("#trainerFeedback").innerHTML = `<b style="color:#22c55e">Correct!</b> Stockfish's best move is ${escapeHTML(m.bestmove)}. You found the engine move.`;
-      $("#trainerBoard").innerHTML = renderMoveBoard(chess.fen(), { uci, category:"Best" });
-      return;
-    }
-
-    const trial = new Chess(m.beforeFen);
-    trial.move(move);
-    const ev = await evaluatePosition(trial.fen(), 8).catch(() => null);
-
-    $("#trainerFeedback").textContent = `Not the engine's top choice. ${ev?.score ? "Try to improve the position further." : "Look for checks, captures and threats."}`;
-    selected = null;
-  });
-
-  $("#trainerHint")?.addEventListener("click", () => {
-    $("#trainerFeedback").textContent = `Hint: Stockfish's top move begins with ${String(m.bestmove || "").slice(0, 2)}. Look for forcing moves.`;
-  });
-
-  $("#trainerSolution")?.addEventListener("click", () => {
-    $("#trainerFeedback").innerHTML = `Best move: <b>${escapeHTML(m.bestmove || "unknown")}</b>. ${escapeHTML(describeMistake(m))}`;
-    trainerSolved = true;
-  });
-
-  $("#trainerNext")?.addEventListener("click", () => {
-    trainerIndex++;
-    if (trainerIndex >= mistakeQueue.length) trainerIndex = 0;
-    renderTrainer();
-  });
-}
-/* ----------------------------- Opening lab ----------------------------- */
-
-function openingStats() {
-  const map = {};
-
-  games.forEach(g => {
-    const info = resultFor(g, window.playerName);
-    const name = pgnOpening(g.pgn || "");
-
-    map[name] ??= { name, games:0, wins:0, losses:0, draws:0 };
-    map[name].games++;
-    map[name][info.result === "win" ? "wins" : info.result === "loss" ? "losses" : "draws"]++;
-  });
-
-  return Object.values(map)
-    .map(o => ({ ...o, score:(o.wins + o.draws * 0.5) / o.games * 100 }))
-    .sort((a, b) => a.score - b.score);
-}
-
-function renderOpeningLab() {
-  const stats = openingStats();
-
-  $("#tabContent").innerHTML = `
-    <div class="tab-panel">
-      <div class="eyebrow">OPENING LAB · YOUR GAMES + PUBLIC EXPLORER</div>
-      <h2>Your opening repertoire.</h2>
-      <p class="muted">Opening names are read from Chess.com PGN headers and ECO URL metadata when available. Results update whenever you import more games.</p>
-
-      <h3>Openings you struggle against</h3>
-      ${stats.length ? stats.slice(0, 12).map(o => `
-        <div class="opening-row">
-          <b>${escapeHTML(o.name)}</b>
-          <small>${o.games} games · ${o.score.toFixed(0)}% score · ${o.wins}W ${o.draws}D ${o.losses}L</small>
-        </div>`).join("") : '<p class="muted">Import games to build your opening report.</p>'}
-
-      <h3 style="margin-top:24px">Look up an opening to practise</h3>
-      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px">
-        <input id="openingSearch" list="openingSuggestions" placeholder="e.g. Caro-Kann Defense">
-        <datalist id="openingSuggestions">
-          ${POPULAR_OPENINGS.map(x => `<option value="${escapeHTML(x)}">`).join("")}
-        </datalist>
-        <button class="primary" id="openingSearchButton">Load opening</button>
-      </div>
-
-      <div id="openingLookupResults" class="focus-item" style="margin-top:14px">
-        <p class="muted">Choose an opening to explore master-game moves and set up Stockfish practice.</p>
-      </div>
-
-      <h3 style="margin-top:24px">Stockfish practice level</h3>
-      <label for="practiceLevel">Engine strength (1 easiest – 20 strongest)</label>
-      <input id="practiceLevel" type="range" min="1" max="20" value="${practiceLevel}">
-      <p class="muted" id="practiceLevelLabel">Level ${practiceLevel}</p>
-      <div id="openingPractice"></div>
-    </div>`;
-
-  $("#openingSearchButton")?.addEventListener("click", () => searchOpening($("#openingSearch").value));
-
-  $("#practiceLevel")?.addEventListener("input", e => {
-    practiceLevel = Number(e.target.value);
-    safeText("#practiceLevelLabel", `Level ${practiceLevel}`);
-  });
-}
-
-async function searchOpening(name) {
-  name = (name || "").trim();
-  if (!name) return;
-
-  const out = $("#openingLookupResults");
-  out.innerHTML = `<p>Finding opening moves for ${escapeHTML(name)}…</p>`;
-
-  const found = games.find(g => pgnOpening(g.pgn || "").toLowerCase() === name.toLowerCase());
-  let pgn = found?.pgn || "";
-
-  if (!pgn) {
-    const norm = name.toLowerCase();
-    const eco = Object.entries(ECO_NAMES).find(([, v]) => v.toLowerCase() === norm)?.[0];
-    const byEco = eco ? games.find(g => pgnHeaders(g.pgn || "").ECO === eco) : null;
-    if (byEco) pgn = byEco.pgn;
-  }
-
-  if (pgn) {
-    const c = new Chess();
-    try { c.load_pgn(pgn); } catch {}
-    practiceOpeningMoves = c.history({ verbose:true }).slice(0, 16).map(m => ({
-      san:m.san, from:m.from, to:m.to, promotion:m.promotion
-    }));
-  } else {
-    practiceOpeningMoves = [];
-    const line = OPENING_LINES[name.toLowerCase()];
-
-    if (line) {
-      const c = new Chess();
-      for (const san of line.split(/\s+/)) {
-        const mv = c.move(san);
-        if (!mv) break;
-        practiceOpeningMoves.push({
-          san:mv.san, from:mv.from, to:mv.to, promotion:mv.promotion
-        });
-      }
-    }
-  }
-
-  let explorerHTML = "";
-
-  try {
-    const r = await fetch(
-      OPENING_API + "?variant=standard&fen=" + encodeURIComponent(new Chess().fen()) + "&moves=12"
-    );
-
-    if (r.ok) {
-      const d = await r.json();
-      explorerHTML = (d.moves || []).slice(0, 10).map(m => `
-        <button class="action-btn opening-move" data-san="${escapeHTML(m.san)}">
-          ${escapeHTML(m.san)} · ${m.white + m.draws + m.black} master games
-        </button>`).join(" ");
-    }
-  } catch {}
-
-  out.innerHTML = `
-    <b>${escapeHTML(name)}</b>
-    <p class="muted">
-      ${pgn
-        ? "Found a matching line in your imported Chess.com PGN."
-        : "No exact PGN line found in your imported games. You can still start from the standard position and play against Stockfish."}
-    </p>
-    ${practiceOpeningMoves.length ? `<p>Line: ${practiceOpeningMoves.map(m => m.san).join(" ")}</p>` : ""}
-    <div style="display:flex;gap:8px;flex-wrap:wrap">
-      <button class="primary" id="startOpeningPractice">Practise this opening vs Stockfish</button>
-      <button class="action-btn" id="startFreePractice">Start from initial position</button>
-    </div>
-    <p class="muted" style="margin-top:12px">Popular master moves from the initial position (explorer sample):</p>
-    ${explorerHTML || '<small class="muted">Public explorer data unavailable right now.</small>'}`;
-
-  $("#startOpeningPractice")?.addEventListener("click", () => startOpeningPractice(practiceOpeningMoves));
-  $("#startFreePractice")?.addEventListener("click", () => startOpeningPractice([]));
-
-  $$(".opening-move").forEach(b => b.addEventListener("click", () => {
-    const c = new Chess();
-    const mv = c.move(b.dataset.san);
-    if (mv) startOpeningPractice([{ san:mv.san, from:mv.from, to:mv.to }]);
-  }));
-}
-
-function startOpeningPractice(line) {
-  practiceGame = new Chess();
-  const applied = [];
-
-  for (const item of (line || [])) {
-    const m = practiceGame.move(item.san);
-    if (!m) break;
-    applied.push(m);
-  }
-
-  practiceOpeningMoves = applied.map(m => ({
-    san:m.san, from:m.from, to:m.to
-  }));
-
-  practiceHumanColor = practiceGame.turn();
-  renderPracticeBoard();
-}
-
-function renderPracticeBoard() {
-  const host = $("#openingPractice");
-  if (!host || !practiceGame) return;
-
-  host.innerHTML = `
-    <div class="focus-item" style="margin-top:14px">
-      <h3>Play against Stockfish · Level ${practiceLevel}</h3>
-      <p class="muted">
-        ${practiceGame.turn() === "w" ? "White" : "Black"} to move.
-        You play ${practiceHumanColor === "w" ? "White" : "Black"}.
-      </p>
-      <div id="practiceBoard">${renderMoveBoard(practiceGame.fen(), null, false, true)}</div>
-      <p id="practiceStatus" class="muted">Select a piece and destination square.</p>
-      <div style="display:flex;gap:8px;flex-wrap:wrap">
-        <button class="action-btn" id="practiceReset">Restart</button>
-        <button class="action-btn" id="practiceUndo">Undo</button>
-      </div>
-    </div>`;
-
-  let selected = null;
-
-  $("#practiceBoard .eg-board-grid")?.addEventListener("click", async e => {
-    if (practiceGame.turn() !== practiceHumanColor || practiceGame.game_over()) return;
-
-    const cell = e.target.closest("[data-square]");
-    if (!cell) return;
-
-    const sq = cell.dataset.square;
-    const p = practiceGame.get(sq);
-
-    if (!selected) {
-      if (p && p.color === practiceHumanColor) {
-        selected = sq;
-        safeText("#practiceStatus", `Selected ${sq}. Choose a destination.`);
-      }
-      return;
-    }
-
-    const move = practiceGame.move({ from:selected, to:sq, promotion:"q" });
-
-    if (!move) {
-      selected = p && p.color === practiceHumanColor ? sq : null;
-      safeText("#practiceStatus", "Illegal move. Select a legal destination.");
-      return;
-    }
-
-    selected = null;
-    renderPracticeBoard();
-
-    if (practiceGame.game_over()) {
-      safeText("#practiceStatus", "Game over.");
-      return;
-    }
-
-    safeText("#practiceStatus", "Stockfish is thinking…");
-
-    try {
-      const result = await evaluatePosition(
-        practiceGame.fen(),
-        Math.max(4, Math.round(practiceLevel / 2) + 4),
-        practiceLevel
-      );
-
-      const uci = result.bestmove;
-
-      if (uci && uci !== "(none)") {
-        const reply = practiceGame.move({
-          from:uci.slice(0, 2),
-          to:uci.slice(2, 4),
-          promotion:uci[4] || "q"
-        });
-
-        renderPracticeBoard();
-        safeText("#practiceStatus", reply ? `Stockfish played ${reply.san}.` : "Engine returned an invalid move.");
-      }
-    } catch (err) {
-      safeText("#practiceStatus", err.message);
-    }
-  });
-
-  $("#practiceReset")?.addEventListener("click", () => startOpeningPractice(practiceOpeningMoves));
-
-  $("#practiceUndo")?.addEventListener("click", () => {
-    practiceGame.undo();
-    practiceGame.undo();
-    renderPracticeBoard();
-  });
-}
-
-/* ----------------------------- Public explorer ----------------------------- */
-
-window.lookupOpening = async () => {
-  const out = $("#openingResults");
-  const fen = $("#fenInput")?.value.trim();
-  if (!out || !fen) return;
-
-  out.innerHTML = '<p class="muted">Looking up public master-game statistics…</p>';
-
-  try {
-    const r = await fetch(
-      OPENING_API + "?variant=standard&fen=" + encodeURIComponent(fen) + "&moves=12"
-    );
-
-    if (!r.ok) throw new Error("Explorer request failed");
-
-    const d = await r.json();
-    const total = (d.white || 0) + (d.draws || 0) + (d.black || 0);
-
-    out.innerHTML = `
-      <p class="muted">
-        Master-game sample: ${total.toLocaleString()} games ·
-        White ${d.white || 0} · Draws ${d.draws || 0} · Black ${d.black || 0}
-      </p>
-      ${(d.moves || []).slice(0, 20).map(m => `
-        <div class="opening-row">
-          <b>${escapeHTML(m.san)}</b>
-          <small>
-            ${m.white + m.draws + m.black} games ·
-            ${m.white} white wins · ${m.draws} draws · ${m.black} black wins
-          </small>
-        </div>`).join("") || '<p class="muted">No explorer lines returned.</p>'}`;
-  } catch (e) {
-    out.innerHTML = `<p class="muted">${escapeHTML(e.message)}</p>`;
-  }
-};
-
-/* ----------------------------- Tabs ----------------------------- */
-
-function showTab(tab) {
-  currentTab = tab;
-
-  $$(".nav").forEach(n => n.classList.toggle("active", n.dataset.tab === tab));
-  $("#dashboard")?.classList.toggle("hidden", tab !== "overview" || !games.length);
-  $("#tabContent")?.classList.toggle("hidden", tab === "overview");
-
-  const titles = {
-    overview:"Your improvement, <em>measured.</em>",
-    games:"Game <em>analysis.</em>",
-    patterns:"Your recurring <em>patterns.</em>",
-    repertoire:"Build your <em>repertoire.</em>",
-    trainer:"Train your <em>mistakes.</em>"
-  };
-
-  if ($("#pageTitle")) $("#pageTitle").innerHTML = titles[tab] || titles.overview;
-
-  if (tab === "overview") {
-    if (!games.length) $("#connectPanel")?.classList.remove("hidden");
-    return;
-  }
-
-  if (tab === "patterns") {
-    if (massAnalysisResults.length) renderMassResults(massAnalysisResults);
-    else renderWeaknessPlaceholder();
-    return;
-  }
-
-  if (tab === "repertoire") {
-    renderOpeningLab();
-    return;
-  }
-
-  if (tab === "trainer") {
-    renderTrainer();
-    return;
-  }
-
-  if (tab === "games") {
-    $("#tabContent").innerHTML = `
-      <div class="tab-panel">
-        <div class="eyebrow">GAME ANALYSIS</div>
-        <h2>Choose a game to inspect.</h2>
-        <p class="muted">Open a game from the dashboard's imported games table, then run Stockfish analysis.</p>
-        <button class="action-btn" onclick="showTab('overview')">← Dashboard</button>
-      </div>`;
-  }
-}
-
-function renderWeaknessPlaceholder() {
-  $("#tabContent").innerHTML = `
-    <div class="tab-panel">
-      <div class="eyebrow">WEAKNESS DETECTION</div>
-      <h2>Your real recurring weaknesses.</h2>
-      <p class="muted">
-        Run Mass Analysis on the dashboard. This report will show positions from your games,
-        the move you played, Stockfish's better move and why the decision lost evaluation.
-      </p>
-      <button class="primary" onclick="showTab('overview')">Go to dashboard</button>
-    </div>`;
-}
-
-$$(".nav").forEach(n => n.addEventListener("click", () => showTab(n.dataset.tab)));
-
-/* ----------------------------- ChessChicken AI ----------------------------- */
-
-function buildChickenWidget() {
-  if ($("#chessChickenRoot")) return;
-
-  const style = document.createElement("style");
-
-  style.textContent = `
-    #chessChickenRoot{position:fixed;right:22px;bottom:22px;z-index:99999;font-family:inherit}
-    #chickenLaunch{display:flex;align-items:center;gap:9px;border:0;border-radius:999px;padding:8px 15px 8px 8px;background:#f4c542;color:#201b0b;font-weight:800;box-shadow:0 5px 22px #0005;cursor:pointer}
-    #chickenLaunch img{width:42px;height:42px;object-fit:contain;border-radius:50%;background:#fff}
-    #chickenChat{display:none;position:absolute;right:0;bottom:62px;width:min(370px,calc(100vw - 28px));height:min(540px,72vh);background:#151923;color:#f6f7fb;border:1px solid #3a4150;border-radius:16px;box-shadow:0 12px 50px #0009;overflow:hidden;flex-direction:column}
-    #chickenChat.open{display:flex}
-    #chickenHead{padding:12px 14px;background:#202735;display:flex;align-items:center;gap:9px}
-    #chickenHead img{width:38px;height:38px;border-radius:50%;object-fit:contain;background:white}
-    #chickenMessages{padding:12px;overflow:auto;flex:1;display:flex;flex-direction:column;gap:10px}
-    .cc-msg{padding:10px 12px;border-radius:12px;max-width:92%;white-space:pre-wrap;line-height:1.45;font-size:13px}
-    .cc-user{align-self:flex-end;background:#7657d5;color:white}
-    .cc-bot{align-self:flex-start;background:#283142;color:#f6f7fb}
-    #chickenForm{display:flex;gap:7px;padding:10px;border-top:1px solid #394253}
-    #chickenInput{min-width:0;flex:1;padding:10px;border-radius:9px;border:1px solid #465064;background:#0f141d;color:white}
-    #chickenSend{border:0;border-radius:9px;padding:0 14px;background:#f4c542;color:#211b09;font-weight:800}
-    #chickenTools{display:flex;gap:6px;padding:0 10px 9px;flex-wrap:wrap}
-    #chickenTools button{font-size:11px;padding:6px 8px;border-radius:7px;border:1px solid #465064;background:#202735;color:#eee}
+    `).join("")}
   `;
 
-  document.head.appendChild(style);
-
-  const root = document.createElement("div");
-  root.id = "chessChickenRoot";
-
-  root.innerHTML = `
-    <div id="chickenChat" role="dialog" aria-label="Ask ChessChicken">
-      <div id="chickenHead">
-        <img src="${CHICKEN_IMAGE}" alt="ChessChicken">
-        <div style="flex:1">
-          <b>ChessChicken</b>
-          <div style="font-size:11px;opacity:.7">Groq AI + Stockfish 19</div>
-        </div>
-        <button id="chickenClose" aria-label="Close chat" style="background:none;border:0;color:white;font-size:22px">×</button>
-      </div>
-      <div id="chickenMessages"></div>
-      <div id="chickenTools">
-        <button type="button" id="chickenAnalyse">Analyse current position</button>
-        <button type="button" id="chickenWeakness">My weaknesses</button>
-      </div>
-      <form id="chickenForm">
-        <input id="chickenInput" placeholder="Ask a chess question…" autocomplete="off">
-        <button id="chickenSend" type="submit">Send</button>
-      </form>
-    </div>
-    <button id="chickenLaunch">
-      <img src="${CHICKEN_IMAGE}" alt="">
-      <span>Ask ChessChicken</span>
-    </button>`;
-
-  document.body.appendChild(root);
-
-  $("#chickenLaunch").addEventListener("click", () => {
-    $("#chickenChat").classList.add("open");
-    $("#chickenInput").focus();
+  target.querySelectorAll("[data-puzzle-index]").forEach(button => {
+    button.addEventListener("click", () => {
+      startTrainerPuzzle(unsolved[Number(button.dataset.puzzleIndex)]);
+    });
   });
-
-  $("#chickenClose").addEventListener("click", () => $("#chickenChat").classList.remove("open"));
-  $("#chickenForm").addEventListener("submit", sendChickenMessage);
-
-  $("#chickenAnalyse").addEventListener("click", () =>
-    sendChickenMessage(null, "Analyse the current standard starting position, or ask me to paste a FEN so you can analyse my position.")
-  );
-
-  $("#chickenWeakness").addEventListener("click", () =>
-    sendChickenMessage(null, buildWeaknessContext())
-  );
-
-  addChickenMessage(
-    "bot",
-    "Hey! I'm ChessChicken 🐔 Ask me about tactics, openings, plans or your own games. I can ask Stockfish to calculate a position too."
-  );
 }
 
-function addChickenMessage(role, text) {
-  const box = $("#chickenMessages");
-  if (!box) return;
+/* ----------------------------- Daily Lichess Puzzle ----------------------------- */
 
-  const el = document.createElement("div");
-  el.className = "cc-msg " + (role === "user" ? "cc-user" : "cc-bot");
-  el.textContent = text;
-  box.appendChild(el);
-  box.scrollTop = box.scrollHeight;
-}
-
-function buildWeaknessContext() {
-  if (!massAnalysisResults.length) {
-    return "No mass analysis has been run yet. Explain how the user can run it to get a personal weakness report.";
-  }
-
-  const mistakes = mistakeQueue.slice(0, 8).map(m =>
-    `${m.opening}: played ${m.san}, engine best ${m.bestmove}, loss ${m.loss.toFixed(2)} pawns`
-  ).join("\n");
-
-  return "Summarise my actual chess weaknesses based on these Stockfish results. Give practical training priorities:\n" + mistakes;
-}
-
-async function sendChickenMessage(event, preset) {
-  if (event) event.preventDefault();
-
-  const input = $("#chickenInput");
-  const text = (preset || input?.value || "").trim();
-  if (!text) return;
-
-  if (input) input.value = "";
-  addChickenMessage("user", text);
-
-  const send = $("#chickenSend");
-  if (send) {
-    send.disabled = true;
-    send.textContent = "…";
-  }
+async function loadDailyPuzzle() {
+  const target = $("#dailyPuzzle") || $("#dailyPuzzleContent");
+  if (target) target.innerHTML = "<p>Loading today's puzzle...</p>";
 
   try {
-    let engineContext = "";
+    const data = await fetchJSON("https://lichess.org/api/puzzle");
+    dailyPuzzle = data;
+    const game = safeChess();
 
-    const fenMatch = text.match(/(?:FEN:\s*)?([rnbqkpRNBQKP1-8/]+ [wb] [KQkq-]+ [a-h1-8-]+ \d+ \d+)/);
+    if (!game || !data.game?.pgn) throw new Error("Puzzle PGN was missing.");
+    game.load_pgn(data.game.pgn, { sloppy: true });
 
-    if (fenMatch && engineReady) {
-      const ev = await evaluatePosition(fenMatch[1], 14);
-      engineContext = `\nStockfish evaluation for supplied FEN: ${JSON.stringify(ev)}. Score is from side-to-move perspective.`;
+    const puzzle = data.puzzle || {};
+    const initialPly = Number(puzzle.initialPly || 0);
+    const moves = game.history({ verbose: true });
+
+    dailyPuzzleChess = safeChess();
+    for (let i = 0; i < Math.min(initialPly, moves.length); i++) {
+      const move = moves[i];
+      dailyPuzzleChess.move({
+        from: move.from,
+        to: move.to,
+        promotion: move.promotion || "q"
+      });
     }
 
-    const recentMistakes = mistakeQueue.slice(0, 6).map(m => ({
-      opening:m.opening,
-      move:m.san,
-      best:m.bestmove,
-      loss:Number(m.loss.toFixed(2)),
-      category:m.category
-    }));
+    dailyPuzzleMoves = puzzle.solution || [];
+    dailyPuzzleIndex = 0;
+    renderDailyPuzzle();
+  } catch (error) {
+    console.error(error);
+    if (target) {
+      target.innerHTML = `<p class="eg-muted">Today's puzzle couldn't be loaded. Please try again later.</p>`;
+    }
+  }
+}
 
-    const system = `You are ChessChicken, a friendly but rigorous chess coach. Give accurate, practical explanations. Do not invent engine results or claim to have evaluated a position unless a Stockfish result is supplied. When no FEN is supplied, explain concepts and ask for a FEN/PGN if exact calculation is needed. The user plays Chess.com games under username ${window.playerName || "unknown"}. Use these real user mistake examples when relevant: ${JSON.stringify(recentMistakes)}. Groq is the conversational model; Stockfish is the move calculator. Prefer concise, structured coaching.`;
+function renderDailyPuzzle() {
+  const target = $("#dailyPuzzle") || $("#dailyPuzzleContent");
+  if (!target || !dailyPuzzleChess) return;
 
-    chatHistory.push({ role:"user", content:text + engineContext });
+  target.innerHTML = `
+    <div class="eg-card">
+      <h3>Daily chess puzzle</h3>
+      <p class="eg-muted">Find the best move. The position is supplied by Lichess.</p>
+      ${renderBoard(dailyPuzzleChess, {
+        orientation: dailyPuzzleChess.turn() === "b" ? "black" : "white"
+      })}
+      <div id="dailyPuzzleFeedback" class="eg-muted" style="margin:10px 0"></div>
+      <div class="eg-row">
+        <button class="eg-button" id="dailyRevealBtn">Reveal solution</button>
+        <button class="eg-button secondary" id="dailyResetBtn">Reset puzzle</button>
+      </div>
+    </div>
+  `;
 
+  $("#dailyRevealBtn")?.addEventListener("click", () => {
+    setText("#dailyPuzzleFeedback",
+      dailyPuzzleMoves.length
+        ? `Solution: ${dailyPuzzleMoves.join(" ")}`
+        : "No solution was provided."
+    );
+  });
+
+  $("#dailyResetBtn")?.addEventListener("click", loadDailyPuzzle);
+}
+
+/* ----------------------------- Game List and Game Viewer ----------------------------- */
+
+function renderGames() {
+  const target = $("#gamesList") || $("#gameList") || $("#games");
+  if (!target) return;
+
+  if (!games.length) {
+    target.innerHTML = "<p class='eg-muted'>No games imported yet. Enter your Chess.com username to get started.</p>";
+    return;
+  }
+
+  const filter = ($("#gameFilter")?.value || "").toLowerCase();
+  const filtered = games.filter(game => {
+    const white = getPlayerName(game, "white").toLowerCase();
+    const black = getPlayerName(game, "black").toLowerCase();
+    const opening = getOpeningName(game).toLowerCase();
+    return !filter || white.includes(filter) || black.includes(filter) || opening.includes(filter);
+  });
+
+  target.innerHTML = filtered.slice(0, 100).map((game, index) => {
+    const color = playerColorForGame(game);
+    const result = gameResultForPlayer(game, color);
+    const date = game.end_time ? formatDate(game.end_time * 1000) : "Unknown date";
+
+    return `
+      <div class="eg-line">
+        <div>
+          <strong>${escapeHTML(getPlayerName(game, "white"))} vs ${escapeHTML(getPlayerName(game, "black"))}</strong>
+          <div class="eg-muted">${escapeHTML(getOpeningName(game))} · ${date} · ${escapeHTML(game.time_class)}</div>
+        </div>
+        <div style="text-align:right">
+          <span>${result}</span><br>
+          <button class="eg-button secondary" data-game-url="${escapeHTML(game.url || "")}">Review</button>
+        </div>
+      </div>
+    `;
+  }).join("");
+
+  target.querySelectorAll("[data-game-url]").forEach(button => {
+    button.addEventListener("click", () => {
+      const game = games.find(item => item.url === button.dataset.gameUrl);
+      if (game) openGame(game);
+    });
+  });
+}
+
+function openGame(game) {
+  currentGame = game;
+  currentGameIndex = games.indexOf(game);
+  gameBoardChess = parseGame(game);
+
+  if (!gameBoardChess) {
+    showMessage("Could not open this game's PGN.", "error");
+    return;
+  }
+
+  const history = gameBoardChess.history({ verbose: true });
+  selectedGameMoves = history;
+  gameBoardPly = 0;
+  gameBoardChess = safeChess();
+  renderGameViewer();
+
+  const viewer = $("#gameViewer") || $("#gameReview");
+  if (viewer) viewer.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+function renderGameViewer() {
+  const target = $("#gameViewer") || $("#gameReview");
+  if (!target || !currentGame) return;
+
+  const chess = safeChess();
+  const moveList = selectedGameMoves || [];
+
+  for (let i = 0; i < gameBoardPly; i++) {
+    const move = moveList[i];
+    chess.move({
+      from: move.from,
+      to: move.to,
+      promotion: move.promotion || "q"
+    });
+  }
+
+  gameBoardChess = chess;
+
+  target.innerHTML = `
+    <div class="eg-card">
+      <h3>${escapeHTML(getPlayerName(currentGame, "white"))} vs ${escapeHTML(getPlayerName(currentGame, "black"))}</h3>
+      <div id="viewerBoard">${renderBoard(chess, { orientation: "white" })}</div>
+      <div class="eg-row" style="margin-top:12px">
+        <button class="eg-button secondary" id="viewerStart">Start</button>
+        <button class="eg-button secondary" id="viewerBack">Previous</button>
+        <button class="eg-button secondary" id="viewerForward">Next</button>
+        <button class="eg-button secondary" id="viewerEnd">End</button>
+        <button class="eg-button" id="analyseGameBtn">Analyse game</button>
+      </div>
+      <p class="eg-muted">Move ${gameBoardPly} of ${moveList.length}</p>
+      <div id="analysisProgress" class="eg-muted"></div>
+      <div id="gameAnalysis"></div>
+    </div>
+  `;
+
+  $("#viewerStart")?.addEventListener("click", () => setViewerPly(0));
+  $("#viewerBack")?.addEventListener("click", () => setViewerPly(gameBoardPly - 1));
+  $("#viewerForward")?.addEventListener("click", () => setViewerPly(gameBoardPly + 1));
+  $("#viewerEnd")?.addEventListener("click", () => setViewerPly(moveList.length));
+  $("#analyseGameBtn")?.addEventListener("click", analyseCurrentGame);
+}
+
+function setViewerPly(ply) {
+  gameBoardPly = clamp(ply, 0, selectedGameMoves.length);
+  renderGameViewer();
+}
+
+/* ----------------------------- Opening Lab ----------------------------- */
+
+async function searchOpeningExplorer(fen = "startpos") {
+  const params = new URLSearchParams({
+    variant: "standard",
+    speeds: "blitz,rapid,classical",
+    ratings: "1600,1800,2000,2200,2500"
+  });
+
+  if (fen !== "startpos") params.set("fen", fen);
+
+  const data = await fetchJSON(`${OPENING_API}?${params}`);
+  return data;
+}
+
+async function renderOpeningLab() {
+  const target = $("#openingLab") || $("#openingContent");
+  if (!target) return;
+
+  const openingCounts = {};
+  for (const game of games) {
+    const opening = getOpeningName(game);
+    openingCounts[opening] = (openingCounts[opening] || 0) + 1;
+  }
+
+  const entries = Object.entries(openingCounts)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 12);
+
+  target.innerHTML = `
+    <div class="eg-card">
+      <h3>Your opening repertoire</h3>
+      ${entries.length ? entries.map(([name, count]) => `
+        <div class="eg-line">
+          <span>${escapeHTML(name)}</span>
+          <strong>${count} games</strong>
+        </div>
+      `).join("") : "<p class='eg-muted'>Import games to see your opening repertoire.</p>"}
+      <h3 style="margin-top:20px">Opening explorer</h3>
+      <p class="eg-muted">Look up common continuations from the Lichess opening database.</p>
+      <div class="eg-row">
+        <input id="openingFenInput" placeholder="Starting position or FEN" style="flex:1;min-width:180px;padding:10px;border-radius:8px">
+        <button class="eg-button" id="openingSearchBtn">Search lines</button>
+      </div>
+      <div id="openingExplorerResults"></div>
+    </div>
+  `;
+
+  $("#openingSearchBtn")?.addEventListener("click", searchOpeningLines);
+}
+
+async function searchOpeningLines() {
+  const fen = ($("#openingFenInput")?.value || "").trim() || "startpos";
+  const target = $("#openingExplorerResults");
+  if (target) target.innerHTML = "<p>Searching opening database...</p>";
+
+  try {
+    const data = await searchOpeningExplorer(fen);
+    const moves = data.moves || [];
+
+    if (!moves.length) {
+      target.innerHTML = "<p class='eg-muted'>No opening moves were found for this position.</p>";
+      return;
+    }
+
+    target.innerHTML = moves.slice(0, 12).map(move => `
+      <div class="eg-line">
+        <div>
+          <strong>${escapeHTML(move.san || move.uci)}</strong>
+          <div class="eg-muted">${move.white || 0} white wins · ${move.draws || 0} draws · ${move.black || 0} black wins</div>
+        </div>
+        <strong>${(move.white + move.draws + move.black) || 0} games</strong>
+      </div>
+    `).join("");
+  } catch (error) {
+    console.error(error);
+    target.innerHTML = "<p class='eg-muted'>Opening explorer is unavailable right now. Try again later.</p>";
+  }
+}
+
+/* ----------------------------- Stockfish Practice ----------------------------- */
+
+async function startOpeningPractice(fen = null) {
+  openingPractice = safeChess();
+  if (!openingPractice) return;
+
+  if (fen) {
+    try {
+      openingPractice.load(fen);
+    } catch (_) {
+      showMessage("Invalid FEN position.", "error");
+      return;
+    }
+  }
+
+  showMessage("Practice position ready. Play a move on your board.", "success");
+}
+
+async function getStockfishReply(chess, depth = settings.depth) {
+  const evaluation = await evaluatePositionSafe(chess.fen(), depth);
+  if (!evaluation.bestMove) return null;
+
+  const uci = evaluation.bestMove;
+  const move = chess.move({
+    from: uci.slice(0, 2),
+    to: uci.slice(2, 4),
+    promotion: uci[4] || "q"
+  });
+
+  return move || null;
+}
+/* ----------------------------- Dashboard ----------------------------- */
+
+function renderDashboard() {
+  const target = $("#dashboard") || $("#dashboardContent");
+  const total = games.length;
+  const wins = games.filter(game =>
+    gameResultForPlayer(game, playerColorForGame(game)) === "Win"
+  ).length;
+  const losses = games.filter(game =>
+    gameResultForPlayer(game, playerColorForGame(game)) === "Loss"
+  ).length;
+  const draws = games.filter(game =>
+    gameResultForPlayer(game, playerColorForGame(game)) === "Draw"
+  ).length;
+
+  setText("#totalGames", total);
+  setText("#wins", wins);
+  setText("#losses", losses);
+  setText("#draws", draws);
+
+  if (target) {
+    target.innerHTML = `
+      <div class="eg-grid">
+        <div class="stat-card"><div class="eg-muted">Games imported</div><strong style="font-size:28px">${total}</strong></div>
+        <div class="stat-card"><div class="eg-muted">Wins</div><strong style="font-size:28px">${wins}</strong></div>
+        <div class="stat-card"><div class="eg-muted">Losses</div><strong style="font-size:28px">${losses}</strong></div>
+        <div class="stat-card"><div class="eg-muted">Draws</div><strong style="font-size:28px">${draws}</strong></div>
+      </div>
+      <div class="eg-card" style="margin-top:14px">
+        <h3>Welcome to Endgame</h3>
+        <p class="eg-muted">Import your Chess.com games, analyse your moves with Stockfish, and turn your mistakes into training puzzles.</p>
+        <div class="eg-row">
+          <button class="eg-button" id="dashboardImportBtn">Import games</button>
+          <button class="eg-button secondary" id="dashboardScanBtn">Scan weaknesses</button>
+        </div>
+      </div>
+      <div id="eloHistory" class="eg-card" style="margin-top:14px"></div>
+    `;
+
+    $("#dashboardImportBtn")?.addEventListener("click", handleImportGames);
+    $("#dashboardScanBtn")?.addEventListener("click", runWeaknessScan);
+  }
+
+  renderEloHistory();
+}
+
+function renderEloHistory() {
+  const target = $("#eloHistory");
+  if (!target) return;
+
+  const samples = [];
+
+  for (const game of [...games].reverse()) {
+    const headers = getGameHeaders(game);
+    const color = playerColorForGame(game);
+    const rating = Number(
+      color === "w"
+        ? (headers.WhiteElo || game.white?.rating)
+        : (headers.BlackElo || game.black?.rating)
+    );
+
+    if (Number.isFinite(rating) && rating > 0) {
+      samples.push({
+        date: game.end_time || 0,
+        rating
+      });
+    }
+  }
+
+  if (samples.length < 2) {
+    target.innerHTML = `
+      <h3>Rating history</h3>
+      <p class="eg-muted">Your imported PGNs don't contain enough rating samples to draw a rating graph. Import games with Elo information to see your progress here.</p>
+    `;
+    return;
+  }
+
+  const width = 640;
+  const height = 190;
+  const padding = 25;
+  const ratings = samples.map(item => item.rating);
+  const min = Math.min(...ratings) - 30;
+  const max = Math.max(...ratings) + 30;
+  const x = index => padding +
+    (index / Math.max(1, samples.length - 1)) * (width - padding * 2);
+  const y = rating => height - padding -
+    ((rating - min) / Math.max(1, max - min)) * (height - padding * 2);
+
+  const points = samples.map((item, index) =>
+    `${x(index)},${y(item.rating)}`
+  ).join(" ");
+
+  target.innerHTML = `
+    <h3>Rating history</h3>
+    <p class="eg-muted">${samples.length} rating samples from your imported games.</p>
+    <svg viewBox="0 0 ${width} ${height}" role="img" aria-label="Rating history graph" style="width:100%;height:auto">
+      <line x1="${padding}" y1="${height-padding}" x2="${width-padding}" y2="${height-padding}" stroke="currentColor" opacity=".25"/>
+      <polyline points="${points}" fill="none" stroke="#d9a441" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+      ${samples.map((item, index) => `
+        <circle cx="${x(index)}" cy="${y(item.rating)}" r="3.5" fill="#d9a441">
+          <title>${item.rating}</title>
+        </circle>
+      `).join("")}
+      <text x="${padding}" y="15" fill="currentColor" font-size="12">${max}</text>
+      <text x="${padding}" y="${height-5}" fill="currentColor" font-size="12">${min}</text>
+    </svg>
+    <div class="eg-row" style="justify-content:space-between">
+      <span class="eg-muted">First: ${samples[0].rating}</span>
+      <strong>Latest: ${samples[samples.length - 1].rating}</strong>
+    </div>
+  `;
+}
+
+/* ----------------------------- Statistics ----------------------------- */
+
+function getGamePhase(moveNumber) {
+  // Approximation based on move number, not a full material-based phase detector.
+  if (moveNumber <= 12) return "Opening";
+  if (moveNumber <= 29) return "Middlegame";
+  return "Endgame";
+}
+
+function renderStatistics() {
+  const target = $("#statistics") || $("#statisticsContent");
+  if (!target) return;
+
+  if (!allMoveAnalyses.length) {
+    target.innerHTML = `
+      <div class="eg-card">
+        <h3>Your statistics</h3>
+        <p class="eg-muted">Run a weakness scan to generate statistics from your own games.</p>
+      </div>
+    `;
+    return;
+  }
+
+  const categories = countCategories(allMoveAnalyses);
+  const phases = {
+    Opening: { moves: 0, errors: 0, loss: 0 },
+    Middlegame: { moves: 0, errors: 0, loss: 0 },
+    Endgame: { moves: 0, errors: 0, loss: 0 }
+  };
+
+  for (const item of allMoveAnalyses) {
+    const phase = getGamePhase(item.moveNumber);
+    phases[phase].moves++;
+    phases[phase].loss += item.loss;
+    if (item.loss >= 0.3) phases[phase].errors++;
+  }
+
+  const totalLoss = allMoveAnalyses.reduce((sum, item) => sum + item.loss, 0);
+  const averageLoss = totalLoss / allMoveAnalyses.length;
+
+  target.innerHTML = `
+    <div class="eg-grid">
+      <div class="stat-card">
+        <div class="eg-muted">Moves analysed</div>
+        <strong style="font-size:26px">${allMoveAnalyses.length}</strong>
+      </div>
+      <div class="stat-card">
+        <div class="eg-muted">Average evaluation loss</div>
+        <strong style="font-size:26px">${averageLoss.toFixed(2)}</strong>
+        <div class="eg-muted">pawns per move</div>
+      </div>
+      <div class="stat-card">
+        <div class="eg-muted">Mistakes and blunders</div>
+        <strong style="font-size:26px">${categories.Mistake + categories.Blunder}</strong>
+      </div>
+    </div>
+
+    <div class="eg-card" style="margin-top:14px">
+      <h3>Move classifications</h3>
+      ${Object.entries(categories).map(([name, count]) => `
+        <div class="eg-line">
+          <span><span class="eg-badge ${name}">${name}</span></span>
+          <strong>${count}</strong>
+        </div>
+      `).join("")}
+    </div>
+
+    <div class="eg-card" style="margin-top:14px">
+      <h3>Errors by game phase</h3>
+      <p class="eg-muted">Phases are estimated by move number: opening through move 12, middlegame through move 29, then endgame.</p>
+      ${Object.entries(phases).map(([name, data]) => `
+        <div class="eg-line">
+          <div>
+            <strong>${name}</strong>
+            <div class="eg-muted">${data.moves} moves · ${data.errors} inaccuracies, mistakes or blunders</div>
+          </div>
+          <strong>${data.moves ? (data.loss / data.moves).toFixed(2) : "0.00"}</strong>
+        </div>
+      `).join("")}
+    </div>
+  `;
+}
+
+/* ----------------------------- ChessChicken Chat ----------------------------- */
+
+function buildChickenWidget() {
+  if ($("#endgameChicken")) return;
+
+  const wrapper = document.createElement("div");
+  wrapper.id = "endgameChicken";
+  wrapper.className = "eg-chat";
+
+  wrapper.innerHTML = `
+    <div class="eg-chat-panel" id="chickenPanel">
+      <div class="eg-chat-head">
+        <span>ChessChicken</span>
+        <span style="float:right;cursor:pointer" id="chickenClose">✕</span>
+        <div class="eg-muted" style="font-size:11px;font-weight:400">Your chess training assistant</div>
+      </div>
+      <div class="eg-chat-log" id="chickenLog">
+        <div class="eg-chat-msg">Hey! I'm ChessChicken. Ask me about your games, openings, tactics or chess improvement.</div>
+      </div>
+      <form class="eg-chat-form" id="chickenForm">
+        <input id="chickenInput" placeholder="Ask ChessChicken..." autocomplete="off">
+        <button class="eg-button" type="submit">Send</button>
+      </form>
+    </div>
+    <button class="eg-chat-toggle" id="chickenToggle" aria-label="Open ChessChicken">
+      <img src="${CHICKEN_IMAGE}" alt="ChessChicken">
+    </button>
+  `;
+
+  document.body.appendChild(wrapper);
+
+  $("#chickenToggle")?.addEventListener("click", () => {
+    $("#chickenPanel")?.classList.toggle("open");
+  });
+
+  $("#chickenClose")?.addEventListener("click", () => {
+    $("#chickenPanel")?.classList.remove("open");
+  });
+
+  $("#chickenForm")?.addEventListener("submit", sendChickenMessage);
+}
+
+function appendChickenMessage(text, role = "assistant") {
+  const log = $("#chickenLog");
+  if (!log) return;
+
+  const message = document.createElement("div");
+  message.className = `eg-chat-msg ${role === "user" ? "user" : ""}`;
+  message.textContent = text;
+  log.appendChild(message);
+  log.scrollTop = log.scrollHeight;
+}
+
+function buildChickenContext() {
+  const recent = allMoveAnalyses
+    .slice()
+    .sort((a, b) => b.loss - a.loss)
+    .slice(0, 8)
+    .map(item =>
+      `Move ${item.moveNumber} ${item.san}: ${item.category}, loss ${item.loss.toFixed(2)} pawns. ${item.explanation}`
+    );
+
+  const openings = games.slice(0, 30).map(getOpeningName);
+  const commonOpenings = [...new Set(openings)].slice(0, 10);
+
+  return [
+    `The user's Chess.com username is ${settings.username || "not provided"}.`,
+    `They have imported ${games.length} games.`,
+    `They have analysed ${allMoveAnalyses.length} of their own moves.`,
+    `Their recurring opening names include: ${commonOpenings.join(", ") || "not yet known"}.`,
+    `Examples of their largest mistakes: ${recent.join(" | ") || "No move analysis available yet."}`
+  ].join("\n");
+}
+
+async function sendChickenMessage(event) {
+  event.preventDefault();
+
+  const input = $("#chickenInput");
+  const question = (input?.value || "").trim();
+  if (!question) return;
+
+  input.value = "";
+  appendChickenMessage(question, "user");
+  chickenMessages.push({ role: "user", content: question });
+
+  if (!GROQ_API_KEY || GROQ_API_KEY === "PASTE_YOUR_NEW_GROQ_KEY_HERE") {
+    appendChickenMessage(
+      "I need a new Groq API key before I can answer. Add your newly rotated key to GROQ_API_KEY in app.js. Don't reuse the key you previously posted."
+    );
+    return;
+  }
+
+  appendChickenMessage("Thinking...");
+  const log = $("#chickenLog");
+
+  try {
     const messages = [
-      { role:"system", content:system },
-      ...chatHistory.slice(-12)
+      {
+        role: "system",
+        content:
+          "You are ChessChicken, a friendly but honest chess coach inside Endgame. Give clear, practical chess advice. Do not invent analysis. If the user's game data is unavailable, say so. Use the supplied context to identify patterns and explain mistakes in simple language. Keep answers focused.\n\n" +
+          buildChickenContext()
+      },
+      ...chickenMessages.slice(-12)
     ];
 
-    if (!GROQ_API_KEY || GROQ_API_KEY === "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") {
-      throw new Error("Add your replacement Groq API key in the GROQ_API_KEY setting near the top of app.js.");
-    }
-
     const response = await fetch(GROQ_ENDPOINT, {
-      method:"POST",
-      headers:{
-        "Content-Type":"application/json",
-        "Authorization":"Bearer " + GROQ_API_KEY
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Authorization": `Bearer ${GROQ_API_KEY}`
       },
-      body:JSON.stringify({
-        model:GROQ_MODEL,
+      body: JSON.stringify({
+        model: GROQ_MODEL,
         messages,
-        temperature:0.35,
-        max_tokens:900
+        temperature: 0.6,
+        max_tokens: 700
       })
     });
 
@@ -1530,26 +1893,155 @@ async function sendChickenMessage(event, preset) {
       throw new Error(data.error?.message || `Groq request failed (${response.status}).`);
     }
 
-    const answer = data.choices?.[0]?.message?.content || "I couldn't produce an answer.";
+    const answer = data.choices?.[0]?.message?.content ||
+      "I couldn't generate a reply just now.";
 
-    chatHistory.push({ role:"assistant", content:answer });
-    addChickenMessage("bot", answer);
+    const thinking = log?.querySelectorAll(".eg-chat-msg");
+    const last = thinking?.[thinking.length - 1];
+    if (last && last.textContent === "Thinking...") last.remove();
 
-  } catch (e) {
-    addChickenMessage("bot", `I hit a problem: ${e.message}\nCheck your Groq key, model availability and browser network access.`);
-  } finally {
-    if (send) {
-      send.disabled = false;
-      send.textContent = "Send";
-    }
+    appendChickenMessage(answer);
+    chickenMessages.push({ role: "assistant", content: answer });
+  } catch (error) {
+    console.error(error);
+    const thinking = log?.querySelectorAll(".eg-chat-msg");
+    const last = thinking?.[thinking.length - 1];
+    if (last && last.textContent === "Thinking...") last.remove();
+
+    appendChickenMessage(`Sorry, I couldn't connect: ${error.message}`);
+  }
+}
+
+/* ----------------------------- Navigation / Tabs ----------------------------- */
+
+function showTab(tabName) {
+  activeTab = tabName;
+
+  $$(".tab-content, .page-section, [data-tab-panel]").forEach(element => {
+    const matches =
+      element.id === tabName ||
+      element.dataset.tabPanel === tabName ||
+      element.id === `${tabName}Tab`;
+
+    element.style.display = matches ? "" : "none";
+  });
+
+  $$("[data-tab], .tab-button, .nav-tab").forEach(button => {
+    const selected =
+      button.dataset.tab === tabName ||
+      button.dataset.target === tabName ||
+      button.getAttribute("href") === `#${tabName}`;
+
+    button.classList.toggle("active", selected);
+    button.setAttribute("aria-selected", selected ? "true" : "false");
+  });
+
+  if (tabName === "dashboard") renderDashboard();
+  if (tabName === "games") renderGames();
+  if (tabName === "openings" || tabName === "openingLab") renderOpeningLab();
+  if (tabName === "statistics") renderStatistics();
+  if (tabName === "personalPuzzles") renderPersonalPuzzles();
+  if (tabName === "dailyPuzzle") {
+    if (!dailyPuzzle) loadDailyPuzzle();
+  }
+}
+
+function bindNavigation() {
+  $$("[data-tab], .tab-button, .nav-tab").forEach(button => {
+    button.addEventListener("click", event => {
+      const tab = button.dataset.tab ||
+        button.dataset.target ||
+        button.getAttribute("href")?.replace("#", "");
+
+      if (tab) {
+        event.preventDefault();
+        showTab(tab);
+      }
+    });
+  });
+}
+
+/* ----------------------------- Existing Page Controls ----------------------------- */
+
+function bindPageControls() {
+  const importButton = $("#importGamesBtn") || $("#importBtn");
+  importButton?.addEventListener("click", handleImportGames);
+
+  const scanButton = $("#weaknessScanBtn") || $("#analyseAllBtn");
+  scanButton?.addEventListener("click", runWeaknessScan);
+
+  const analyseButton = $("#analyseGameBtn");
+  if (analyseButton) analyseButton.addEventListener("click", analyseCurrentGame);
+
+  const filter = $("#gameFilter");
+  filter?.addEventListener("input", renderGames);
+
+  const usernameInput = $("#chessUsername") || $("#usernameInput") || $("#username");
+  if (usernameInput && settings.username) {
+    usernameInput.value = settings.username;
+  }
+
+  const depthInput = $("#engineDepth") || $("#depthInput");
+  if (depthInput) {
+    depthInput.value = settings.depth;
+    depthInput.addEventListener("change", () => {
+      settings.depth = clamp(Number(depthInput.value) || 14, 1, 25);
+      saveSettings();
+    });
+  }
+
+  const skillInput = $("#engineSkill") || $("#skillInput");
+  if (skillInput) {
+    skillInput.value = settings.skill;
+    skillInput.addEventListener("change", () => {
+      settings.skill = clamp(Number(skillInput.value) || 10, 0, 20);
+      saveSettings();
+      if (stockfishWorker && stockfishReady) {
+        stockfishWorker.postMessage(`setoption name Skill Level value ${settings.skill}`);
+      }
+    });
   }
 }
 
 /* ----------------------------- Boot ----------------------------- */
 
-function bootEndgame() {
-  if ($("#gameFilter")) renderGames();
-  if (games.length) buildChickenWidget();
+async function bootEndgame() {
+  bindNavigation();
+  bindPageControls();
+
+  renderDashboard();
+  renderGames();
+  renderOpeningLab();
+  renderPersonalPuzzles();
+  renderStatistics();
+
+  if (settings.username) {
+    const input = $("#chessUsername") || $("#usernameInput") || $("#username");
+    if (input) input.value = settings.username;
+  }
+
+  buildChickenWidget();
+
+  try {
+    await startStockfish();
+    if (stockfishWorker && stockfishReady) {
+      stockfishWorker.postMessage(`setoption name Skill Level value ${settings.skill}`);
+    }
+  } catch (error) {
+    console.error("Stockfish startup failed:", error);
+    showMessage("Stockfish could not start. Check that both Stockfish files are in your repository root.", "error");
+  }
+
+  // Load the daily puzzle only when its section exists.
+  if ($("#dailyPuzzle") || $("#dailyPuzzleContent")) {
+    loadDailyPuzzle();
+  }
+
+  console.info("Endgame loaded.");
 }
 
-bootEndgame();
+if (document.readyState === "loading") {
+  document.addEventListener("DOMContentLoaded", bootEndgame);
+} else {
+  bootEndgame();
+}
