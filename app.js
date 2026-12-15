@@ -8,9 +8,18 @@ function startStockfish() {
   stockfish.postMessage("uci");
    stockfish.postMessage("isready");
 
-  stockfish.onmessage = (event) => {
-    console.log("Stockfish:", event.data);
-  };
+let testStarted = false;
+
+stockfish.onmessage = (event) => {
+  const message = String(event.data);
+  console.log("Stockfish:", message);
+
+  if (message === "readyok" && !testStarted) {
+    testStarted = true;
+    stockfish.postMessage("position startpos");
+    stockfish.postMessage("go depth 12");
+  }
+};
 }
 
 startStockfish();
