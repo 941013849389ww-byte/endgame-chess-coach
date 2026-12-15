@@ -720,7 +720,7 @@ async function analyseCurrentGame() {
     currentGameAnalysis = await analyseSingleGame(game, {
       onProgress: (done, total) => setText("#analysisProgress", `Analysing move ${done} of ${total}...`)
     });
-    renderGameAnalysis(currentGameAnalysis);
+    renderGameViewer();
     showMessage("Game analysis complete.", "success");
   } catch (error) {
     console.error(error);
