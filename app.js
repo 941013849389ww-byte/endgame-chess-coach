@@ -1271,64 +1271,56 @@ async function searchOpeningExplorer(fen = "startpos") {
   return fetchJSON(`${OPENING_API}?${params}`);
 }
 
-async function renderOpeningLab() {
-  const target = $("#openingLab") || $("#openingContent");
-  if (!target) return;
-
-  const openingCounts = {};
-  for (const game of games) {
-    const opening = getOpeningName(game);
-    openingCounts[opening] = (openingCounts[opening] || 0) + 1;
-  }
-
-  const entries = Object.entries(openingCounts).sort((a, b) => b[1] - a[1]).slice(0, 12);
-  target.innerHTML = `
-    <div class="eg-card">
-      <h3>Your opening repertoire</h3>
-      ${entries.length ? entries.map(([name, count]) => `
-        <div class="eg-line"><span>${escapeHTML(name)}</span><strong>${count} games</strong></div>
-      `).join("") : "<p class='eg-muted'>Import games to see your opening repertoire.</p>"}
-      <h3 style="margin-top:20px">Opening explorer</h3>
-      <p class="eg-muted">Look up common continuations from the Lichess opening database.</p>
-      <div class="eg-row">
-        <input id="openingFenInput" placeholder="Starting position or FEN" style="flex:1;min-width:180px;padding:10px;border-radius:8px">
-        <button class="eg-button" id="openingSearchBtn">Search lines</button>
-      </div>
-      <div id="openingExplorerResults"></div>
-    </div>`;
-
-  $("#openingSearchBtn")?.addEventListener("click", searchOpeningLines);
+async 
+function renderOpeningLab(){
+  const target=$("#openingLab")||$("#openingContent");if(!target)return;
+  const counts={};
+  for(const game of games){const name=getOpeningName(game);if(!counts[name])counts[name]={count:0,game};counts[name].count++;}
+  const entries=Object.entries(counts).sort((a,b)=>b[1].count-a[1].count).slice(0,12);
+  target.innerHTML=`
+    <div class="eg-card"><h3>Your opening repertoire</h3><p class="eg-muted">Click an opening to see its played moves and the most common database continuation.</p>
+    ${entries.length?entries.map(([name,data])=>`
+      <button type="button" class="eg-line eg-opening-choice" data-opening-game="${escapeHTML(data.game.url||String(data.game.end_time||""))}">
+        <span><strong>${escapeHTML(name)}</strong><small>${data.count} games · Click to view main line</small></span><span class="eg-opening-arrow">Explore ↗</span>
+      </button>`).join(""):"<p class='eg-muted'>Import games to see your opening repertoire.</p>"}
+    <div id="openingMainLine" class="eg-opening-mainline" aria-live="polite"></div>
+    <h3 style="margin-top:20px">Opening explorer</h3><p class="eg-muted">Look up common continuations from the Lichess opening database.</p>
+    <div class="eg-row"><input id="openingFenInput" placeholder="Starting position or FEN" style="flex:1;min-width:180px;padding:10px;border-radius:8px"><button class="eg-button" id="openingSearchBtn">Search lines</button></div><div id="openingExplorerResults"></div></div>`;
+  target.querySelectorAll("[data-opening-game]").forEach(button=>button.addEventListener("click",()=>showOpeningMainLine(button.dataset.openingGame)));
+  $("#openingSearchBtn")?.addEventListener("click",searchOpeningLines);
 }
-
-async function searchOpeningLines() {
-  const fen = ($("#openingFenInput")?.value || "").trim() || "startpos";
-  const target = $("#openingExplorerResults");
-  if (!target) return;
-  target.innerHTML = "<p>Searching opening database...</p>";
-
-  try {
-    const data = await searchOpeningExplorer(fen);
-    const moves = data.moves || [];
-    if (!moves.length) {
-      target.innerHTML = "<p class='eg-muted'>No opening moves were found for this position.</p>";
-      return;
+async function showOpeningMainLine(gameKey){
+  const target=$("#openingMainLine");if(!target)return;
+  const game=games.find(item=>(item.url||String(item.end_time||""))===gameKey);
+  if(!game){target.textContent="Example game not found.";return;}
+  const loaded=parseGame(game);if(!loaded){target.textContent="Could not read the example game's PGN.";return;}
+  const history=loaded.history({verbose:true}),board=safeChess();if(!board)return;
+  const line=[];
+  for(const move of history.slice(0,Math.min(8,history.length))){const played=board.move({from:move.from,to:move.to,promotion:move.promotion||"q"});if(played)line.push(played.san);}
+  target.innerHTML='<div class="eg-opening-mainline-card"><div class="eg-row"><span class="eg-badge">MAIN LINE</span><strong>'+escapeHTML(getOpeningName(game))+'</strong></div><p class="eg-muted">First moves from your example game, followed by the most-played database continuation.</p><div id="openingLineMoves" class="eg-opening-moves"></div><p class="eg-muted" id="openingLineStatus">Finding the main continuation…</p></div>';
+  const paint=()=>{const el=$("#openingLineMoves");if(el)el.textContent=line.map((san,i)=>(i%2===0?Math.floor(i/2)+1+". ":"")+san).join(" ");};paint();
+  try{
+    for(let i=0;i<8&&!board.game_over();i++){
+      const data=await searchOpeningExplorer(board.fen());
+      const options=(data.moves||[]).slice().sort((a,b)=>((b.white||0)+(b.draws||0)+(b.black||0))-((a.white||0)+(a.draws||0)+(a.black||0)));
+      const choice=options[0];if(!choice)break;
+      const move=board.move(choice.san||choice.uci,{sloppy:true});if(!move)break;
+      line.push(move.san);paint();
     }
-
-    target.innerHTML = moves.slice(0, 12).map(move => {
-      const total = (move.white || 0) + (move.draws || 0) + (move.black || 0);
-      return `
-        <div class="eg-line">
-          <div>
-            <strong>${escapeHTML(move.san || move.uci)}</strong>
-            <div class="eg-muted">${move.white || 0} white wins · ${move.draws || 0} draws · ${move.black || 0} black wins</div>
-          </div>
-          <strong>${total} games</strong>
-        </div>`;
+    setText("#openingLineStatus","Main line from the Lichess opening database. Starting moves are from your example game.");
+  }catch(error){console.warn(error);setText("#openingLineStatus","Database continuation unavailable; showing the opening moves from your game.");}
+}
+async function searchOpeningLines(){
+  const fen=($("#openingFenInput")?.value||"").trim()||"startpos",target=$("#openingExplorerResults");if(!target)return;
+  target.innerHTML="<p>Searching opening database...</p>";
+  try{
+    const data=await searchOpeningExplorer(fen),moves=data.moves||[];
+    if(!moves.length){target.innerHTML="<p class='eg-muted'>No opening moves were found for this position.</p>";return;}
+    target.innerHTML=moves.slice(0,12).map(move=>{
+      const total=(move.white||0)+(move.draws||0)+(move.black||0);
+      return '<div class="eg-line"><div><strong>'+escapeHTML(move.san||move.uci)+'</strong><div class="eg-muted">'+(move.white||0)+' white wins · '+(move.draws||0)+' draws · '+(move.black||0)+' black wins</div></div><strong>'+total+' games</strong></div>';
     }).join("");
-  } catch (error) {
-    console.error(error);
-    target.innerHTML = "<p class='eg-muted'>Opening explorer is unavailable right now. Try again later.</p>";
-  }
+  }catch(error){console.error(error);target.innerHTML="<p class='eg-muted'>Opening explorer is unavailable right now. Try again later.</p>";}
 }
 
 /* ---------------- Stockfish practice ---------------- */
@@ -1467,12 +1459,52 @@ function renderBrilliants(){
  t.innerHTML=items.length?items.map(m=>'<article class="eg-card eg-brilliant"><span class="eg-badge Brilliant">BRILLIANT CANDIDATE</span><h3>'+escapeHTML(m.san)+' · Move '+m.moveNumber+'</h3><p class="eg-muted">'+escapeHTML(m.opening)+' · '+Number(m.loss||0).toFixed(2)+' pawn loss</p><p>'+escapeHTML(m.explanation||"Engine candidate.")+'</p><button class="eg-button secondary" data-brilliant-study="'+escapeHTML(m.id||String(m.gameDate)+"-"+String(m.ply))+'">Study position</button></article>').join(""):'<div class="eg-card"><h3>No brilliant candidates yet</h3><p class="eg-muted">Run a game scan to populate this page. Candidate labels are heuristic, not Chess.com official labels.</p></div>';
  t.querySelectorAll("[data-brilliant-study]").forEach(b=>b.addEventListener("click",()=>openPuzzleById(b.dataset.brilliantStudy)));
 }
+
+function buildDeepDiveEvidence(){
+  const phases=["Opening","Middlegame","Endgame"].map(phase=>{
+    const a=allMoveAnalyses.filter(m=>getGamePhase(m.moveNumber)===phase);
+    return {phase,moves:a.length,averageLoss:a.length?a.reduce((sum,m)=>sum+m.loss,0)/a.length:0,errors:a.filter(m=>m.loss>=.3).length};
+  });
+  const categories=countCategories(allMoveAnalyses);
+  const examples=allMoveAnalyses.filter(m=>m.loss>=.3).sort((a,b)=>b.loss-a.loss).slice(0,18).map(m=>({
+    phase:getGamePhase(m.moveNumber),moveNumber:m.moveNumber,played:m.san,category:m.category,
+    loss:Number(m.loss.toFixed(2)),opening:m.opening,bestMove:m.bestMove,explanation:m.explanation,fen:m.fen
+  }));
+  return {gamesAnalysed:analysedGames.length,movesAnalysed:allMoveAnalyses.length,phases,categories,examples};
+}
 function renderDeepDive(){
- const t=$("#deepDiveContent");if(!t)return;
- if(!allMoveAnalyses.length){t.innerHTML='<div class="eg-card"><h3>Your improvement plan</h3><p class="eg-muted">Run a game scan to build a report from your games.</p><button class="eg-button" id="deepDiveScanBtn">Analyse my games</button></div>';$("#deepDiveScanBtn")?.addEventListener("click",runWeaknessScan);return;}
- const phases=["Opening","Middlegame","Endgame"].map(name=>{const a=allMoveAnalyses.filter(m=>getGamePhase(m.moveNumber)===name);return{name,count:a.length,loss:a.reduce((s,m)=>s+m.loss,0)/Math.max(1,a.length)};}).sort((a,b)=>b.loss-a.loss),top=phases[0],cats=countCategories(allMoveAnalyses),errors=allMoveAnalyses.filter(m=>m.loss>=.3).sort((a,b)=>b.loss-a.loss).slice(0,5);
- const tip=top.name==="Opening"?"Build a compact repertoire. Prioritise development, central control and king safety.":top.name==="Middlegame"?"Before each move, scan checks, captures and threats for both sides. Practise calculating forcing lines and identifying loose pieces.":"Study king activity, pawn breaks, opposition and converting extra material.";
- t.innerHTML='<div class="eg-deep-hero"><span class="eyebrow">PERSONAL PERFORMANCE REPORT</span><h3>Where your next rating points are hiding</h3><p>Based on '+analysedGames.length+' analysed games and '+allMoveAnalyses.length+' of your moves.</p></div><div class="eg-grid"><div class="stat-card"><span>GAMES ANALYSED</span><strong>'+analysedGames.length+'</strong></div><div class="stat-card"><span>AVG. EVAL LOSS</span><strong>'+(allMoveAnalyses.reduce((s,m)=>s+m.loss,0)/allMoveAnalyses.length).toFixed(2)+'</strong><small>pawns per move</small></div><div class="stat-card"><span>BLUNDERS</span><strong>'+(cats.Blunder||0)+'</strong></div></div><div class="eg-card"><span class="eg-badge">TOP PRIORITY</span><h3>'+top.name+' play</h3><p>Your biggest average loss appears in the '+top.name.toLowerCase()+' ('+top.loss.toFixed(2)+' pawns across '+top.count+' moves).</p><p><b>Training focus:</b> '+tip+'</p></div><div class="eg-card"><h3>Phase breakdown</h3>'+phases.map(p=>'<div class="eg-line"><b>'+p.name+'</b><span>'+p.count+' moves</span><strong>'+p.loss.toFixed(2)+' pawns</strong></div>').join("")+'</div><div class="eg-card"><h3>Positions to revisit</h3>'+errors.map(m=>'<div class="eg-line"><div><b>'+escapeHTML(m.category)+' · '+escapeHTML(m.san)+'</b><div class="eg-muted">'+escapeHTML(m.opening)+' · move '+m.moveNumber+'</div><div class="eg-muted">'+escapeHTML(m.explanation)+'</div></div><strong>'+m.loss.toFixed(2)+'</strong></div>').join("")+'</div><div class="eg-card"><h3>Weekly improvement routine</h3><ol><li>15 minutes of tactics focused on recurring errors.</li><li>Review two positions from your games without the engine first.</li><li>Play slower games and check opponent threats before moving.</li><li>Re-scan to track improvement.</li></ol></div>';
+  const t=$("#deepDiveContent");if(!t)return;
+  if(!allMoveAnalyses.length){
+    t.innerHTML='<div class="eg-card"><h3>Your improvement plan</h3><p class="eg-muted">Run a full game scan to build a report from your games.</p><button class="eg-button" id="deepDiveScanBtn">Analyse my games</button></div>';
+    $("#deepDiveScanBtn")?.addEventListener("click",runWeaknessScan);return;
+  }
+  const data=buildDeepDiveEvidence(),phases=data.phases.slice().sort((a,b)=>b.averageLoss-a.averageLoss),top=phases[0];
+  const cats=Object.entries(data.categories).filter(([,n])=>n).sort((a,b)=>b[1]-a[1]);
+  t.innerHTML='<div class="eg-deep-hero"><span class="eyebrow">PERSONAL PERFORMANCE REPORT</span><h3>Evidence-led chess coaching</h3><p>Based on '+data.gamesAnalysed+' analysed games and '+data.movesAnalysed+' moves. Ask your existing AI coach to examine your patterns and build a practical plan.</p><div class="eg-row"><button class="eg-button" id="generateAIDeepDiveBtn">Generate AI training plan ↗</button><span class="eg-muted">Uses the existing private Worker connection</span></div></div>'+
+  '<div class="eg-grid"><div class="stat-card"><span>GAMES ANALYSED</span><strong>'+data.gamesAnalysed+'</strong></div><div class="stat-card"><span>AVERAGE EVAL LOSS</span><strong>'+(allMoveAnalyses.reduce((sum,m)=>sum+m.loss,0)/allMoveAnalyses.length).toFixed(2)+'</strong><small>pawns per move</small></div><div class="stat-card"><span>BLUNDERS</span><strong>'+(data.categories.Blunder||0)+'</strong></div></div>'+
+  '<div class="eg-card"><span class="eg-badge">ENGINE DATA PRIORITY</span><h3>'+top.phase+' play</h3><p>Your highest average evaluation loss is in the '+top.phase.toLowerCase()+' ('+top.averageLoss.toFixed(2)+' pawns across '+top.moves+' moves).</p><p class="eg-muted">This is a statistical signal, not an ELO prediction. The AI report will use your actual move examples.</p></div>'+
+  '<div class="eg-card"><h3>Move categories</h3>'+cats.map(([name,count])=>'<div class="eg-line"><span>'+escapeHTML(name)+'</span><strong>'+count+'</strong></div>').join("")+'</div>'+
+  '<div class="eg-card"><h3>AI coach training plan</h3><div id="aiDeepDiveResult" class="eg-ai-result"><p class="eg-muted">Generate the plan for a detailed analysis of recurring patterns, training priorities and a 7-day schedule.</p></div></div>'+
+  '<div class="eg-card"><h3>Positions to revisit</h3>'+data.examples.slice(0,6).map(m=>'<div class="eg-line"><div><b>'+escapeHTML(m.category)+' · '+escapeHTML(m.played)+'</b><div class="eg-muted">'+escapeHTML(m.opening)+' · move '+m.moveNumber+' · '+m.loss.toFixed(2)+' pawns</div><div class="eg-muted">'+escapeHTML(m.explanation||"")+'</div></div><strong>'+m.loss.toFixed(2)+'</strong></div>').join("")+'</div>';
+  $("#generateAIDeepDiveBtn")?.addEventListener("click",generateAIDeepDive);
+}
+async function generateAIDeepDive(){
+  const result=$("#aiDeepDiveResult"),button=$("#generateAIDeepDiveBtn");if(!result)return;
+  if(button){button.disabled=true;button.textContent="Building your plan…";}
+  result.textContent="ChessChicken is reviewing your analysed positions…";
+  const evidence=buildDeepDiveEvidence();
+  const system="You are an expert chess coach. Analyse only the supplied Stockfish-derived evidence. Be specific and practical. Identify recurring tactical and strategic patterns, cite the supplied move examples, rank three improvement priorities, give exact drills and a 7-day schedule, provide a thinking checklist, and explain how to measure progress after 20 games. Do not invent ELO gains or missing facts. State limitations if sample size is small.";
+  try{
+    const response=await fetch(CHAT_PROXY_URL,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({messages:[
+      {role:"system",content:system},
+      {role:"user",content:"Create a detailed personal chess improvement report from this evidence. Do not invent details.\n"+JSON.stringify(evidence)}
+    ]})});
+    const data=await response.json().catch(()=>({}));
+    if(!response.ok)throw new Error(data.error||data.message||"AI request failed ("+response.status+").");
+    if(!data.answer)throw new Error("The AI backend returned no coaching plan.");
+    result.textContent=data.answer;
+  }catch(error){console.error("AI deep dive failed:",error);result.textContent="Could not generate the AI plan: "+error.message;}
+  finally{if(button){button.disabled=false;button.textContent="Regenerate AI training plan ↗";}}
 }
 
 /* ---------------- ChessChicken ---------------- */
