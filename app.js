@@ -624,7 +624,7 @@ function isMaterialSacrifice(chess, move, afterEval) {
     const bestTakes = !!afterEval.bestMove && afterEval.bestMove.slice(2,4)===move.to;
     const forcedMate = Number(afterEval.score)<=-9000;
     const keepsAdvantage = Number(afterEval.score)<=-150;
-    return forcedMate || (canTake && bestTakes && keepsAdvantage);
+    return canTake && (forcedMate || (bestTakes && keepsAdvantage));
   } catch (_) { return false; }
 }
 
