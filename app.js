@@ -6,6 +6,7 @@ function startStockfish() {
   stockfish = new Worker("./stockfish-19-lite-single.js");
 
   stockfish.postMessage("uci");
+   stockfish.postMessage("isready");
 
   stockfish.onmessage = (event) => {
     console.log("Stockfish:", event.data);
