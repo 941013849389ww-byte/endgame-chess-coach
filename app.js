@@ -12,7 +12,7 @@ const $$ = s => [...document.querySelectorAll(s)];
 const BOARD_IMAGE = "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcQkL3v28u3Kz-jd_OCEqRjvdli-vUejNgNS7BCEr9RMCg&s=10";
 const CHICKEN_IMAGE = "https://png.pngtree.com/png-vector/20240303/ourmid/pngtree-chicken-image-without-background-png-image_11890694.png";
 const REACTION_SHEET = "https://chesscom.shop/cdn/shop/files/accesories-sticker-sheet-reactions-00.jpg?v=1790005476";
-const PIECE_BASE = "https://raw.githubusercontent.com/lichess-org/lila/master/public/piece/rhosgfx/";
+const PIECE_BASE = "https://raw.githubusercontent.com/lichess-org/lila/master/public/piece/cburnett/";
 const OPENING_API = "https://explorer.lichess.ovh/lichess";
 const CHESSCOM_API = "https://api.chess.com/pub";
 const STOCKFISH_JS = "./stockfish-19-lite-single.js";
@@ -507,9 +507,18 @@ function getGameHeaders(game) {
   return headers;
 }
 
+function titleFromOpeningUrl(value) {
+  if(!value)return "";
+  try{return decodeURIComponent(new URL(value).pathname.split("/").filter(Boolean).pop()||"").replace(/[-_]+/g," ").replace(/\b\w/g,c=>c.toUpperCase());}catch(_){return "";}
+}
 function getOpeningName(game) {
-  const headers = getGameHeaders(game);
-  return headers.Opening || headers.ECO || "Unknown opening";
+  const h=getGameHeaders(game), named=h.Opening||h.Variant||"";
+  if(named&&!/^[A-E][0-9]{2}$/.test(named))return named;
+  const fromUrl=titleFromOpeningUrl(h.ECOUrl||h.OpeningUrl||game?.eco_url||"");
+  if(fromUrl)return fromUrl;
+  const eco=h.ECO||game?.eco||"";
+  const names={B00:"King's Pawn Game",B10:"Caro-Kann Defense",B20:"Sicilian Defense",B30:"Sicilian Defense",B40:"Sicilian Defense",B90:"Sicilian Najdorf",C20:"King's Pawn Game",C25:"Vienna Game",C30:"King's Gambit",C40:"King's Knight Opening",C41:"Philidor Defense",C42:"Petrov Defense",C45:"Scotch Game",C47:"Four Knights Game",C50:"Italian Game",C51:"Evans Gambit",C53:"Italian Game",C54:"Italian Game: Classical",C55:"Two Knights Defense",C60:"Ruy Lopez",C65:"Ruy Lopez: Berlin",D00:"Queen's Pawn Game",D06:"Queen's Gambit",D10:"Slav Defense",D20:"Queen's Gambit Accepted",D30:"Queen's Gambit Declined",E00:"Catalan Opening",E20:"Nimzo-Indian Defense",E60:"King's Indian Defense"};
+  return names[eco]||(eco?`ECO ${eco} (name unavailable)`:"Unknown opening");
 }
 
 function getPlayerName(game, color) {
@@ -549,24 +558,15 @@ function sameUciMove(move, uci) {
     (move.promotion || "") === (uci[4] || "");
 }
 
-function isMaterialSacrifice(chess, move) {
-  if (!move?.captured || move.captured === "p") return false;
-  const after = safeChess();
-  if (!after) return false;
-
+function isMaterialSacrifice(chess,move) {
+  const after=safeChess(); if(!after||!move)return false;
   try {
     after.load(chess.fen());
-    if (!after.move({
-      from: move.from, to: move.to, promotion: move.promotion || "q"
-    })) return false;
-
-    const moved = after.get(move.to);
-    if (!moved || ["p", "k"].includes(moved.type)) return false;
-    const enemy = moved.color === "w" ? "b" : "w";
-    return after.attackers(move.to, enemy).length > 0;
-  } catch (_) {
-    return false;
-  }
+    if(!after.move({from:move.from,to:move.to,promotion:move.promotion||"q"}))return false;
+    const piece=after.get(move.to);
+    if(!piece||!["n","b","r","q"].includes(piece.type))return false;
+    return after.moves({verbose:true}).some(m=>m.to===move.to&&m.captured===piece.type);
+  }catch(_){return false;}
 }
 
 function explainMove(category, loss, move, bestMove) {
@@ -614,7 +614,7 @@ async function analyseSingleGame(game, options = {}) {
       const isBest = sameUciMove(move, before.bestMove);
 
       let brilliant = false;
-      if (isBest && move.captured) {
+      if (isBest && loss <= 0.15) {
         const temp = safeChess();
         if (temp) {
           temp.load(beforeFen);
@@ -678,6 +678,11 @@ function countCategories(moves) {
   return counts;
 }
 
+function estimateAccuracy(moves) {
+  if(!moves?.length)return null;
+  const acpl=moves.reduce((s,m)=>s+Math.max(0,m.loss||0)*100,0)/moves.length;
+  return clamp(103.1668*Math.exp(-0.04354*acpl)-3.1669,0,100);
+}
 function renderGameAnalysis(result) {
   const target = $("#gameViewer #gameAnalysis") ||
     $("#gameAnalysis") || $("#analysisResults") || $("#gameReview");
@@ -697,7 +702,9 @@ function renderGameAnalysis(result) {
       </div>
     </div>`).join("");
 
+  const accuracy=estimateAccuracy(result.moves);
   target.innerHTML = `
+    <div class="eg-analysis-hero"><div><span class="eg-muted">YOUR ESTIMATED ACCURACY</span><strong>${accuracy==null?"—":accuracy.toFixed(1)+"%"}</strong><small>Estimated from average centipawn loss</small></div><div class="eg-accuracy-ring" style="--accuracy:${accuracy||0}%"><span>${accuracy==null?"—":Math.round(accuracy)+"%"}</span></div></div>
     <div class="eg-grid">${Object.entries(counts).map(([name, count]) => `
       <div class="stat-card"><div class="eg-muted">${name}</div><strong style="font-size:25px">${count}</strong></div>
     `).join("")}</div>
@@ -840,7 +847,8 @@ function openPuzzleById(id) {
 
 function pieceImage(piece) {
   if (!piece) return "";
-  return `${PIECE_BASE}${piece.color === "w" ? "w" : "b"}${PIECE_NAMES[piece.type]}.svg`;
+  const code={p:"P",n:"N",b:"B",r:"R",q:"Q",k:"K"}[piece.type];
+  return `${PIECE_BASE}${piece.color==="w"?"w":"b"}${code}.svg`;
 }
 
 function renderBoard(chess, options = {}) {
@@ -930,8 +938,8 @@ function renderTrainer() {
         targets: trainerLegalTargets, interactive: true
       })}
       <div class="eg-move-list">
-        <span class="eg-move">Your move: ${escapeHTML(currentTrainerPuzzle.san || "—")}</span>
-        <span class="eg-move">Best move: ${escapeHTML(currentTrainerPuzzle.bestMove || "—")}</span>
+        <span class="eg-move">Your original move: ${escapeHTML(currentTrainerPuzzle.san || "—")}</span>
+        <span class="eg-move">Find a stronger continuation without revealing the answer.</span>
       </div>
       <p id="trainerFeedback" class="eg-muted"></p>
       <div class="eg-row" style="margin-top:12px">
@@ -1009,7 +1017,7 @@ function showTrainerLine() {
 }
 
 function nextTrainerPuzzle() {
-  const queue = personalPuzzles.filter(item => !item.solved);
+  const queue = personalPuzzles.filter(item => !item.solved && item.id !== currentTrainerPuzzle?.id);
   if (!queue.length) return showMessage("You've completed your current personal puzzle queue.", "success");
   startTrainerPuzzle(queue[0]);
 }
@@ -1334,50 +1342,20 @@ function renderDashboard() {
 }
 
 function renderEloHistory() {
-  const target = $("#eloHistory");
-  if (!target) return;
-
-  const samples = [];
-  for (const game of [...games].reverse()) {
-    const headers = getGameHeaders(game);
-    const color = playerColorForGame(game);
-    const rating = Number(color === "w"
-      ? headers.WhiteElo || game.white?.rating
-      : headers.BlackElo || game.black?.rating);
-
-    if (Number.isFinite(rating) && rating > 0) {
-      samples.push({ date: game.end_time || 0, rating });
-    }
-  }
-
-  if (samples.length < 2) {
-    target.innerHTML = `<h3>Rating history</h3>
-      <p class="eg-muted">Your imported PGNs don't contain enough rating samples to draw a rating graph. Import games with Elo information to see your progress here.</p>`;
-    return;
-  }
-
-  const width = 640, height = 190, padding = 25;
-  const ratings = samples.map(item => item.rating);
-  const min = Math.min(...ratings) - 30;
-  const max = Math.max(...ratings) + 30;
-  const x = i => padding + i / Math.max(1, samples.length - 1) * (width - padding * 2);
-  const y = rating => height - padding - (rating - min) / Math.max(1, max - min) * (height - padding * 2);
-  const points = samples.map((item, i) => `${x(i)},${y(item.rating)}`).join(" ");
-
-  target.innerHTML = `
-    <h3>Rating history</h3>
-    <p class="eg-muted">${samples.length} rating samples from your imported games.</p>
-    <svg viewBox="0 0 ${width} ${height}" role="img" aria-label="Rating history graph" style="width:100%;height:auto">
-      <line x1="${padding}" y1="${height-padding}" x2="${width-padding}" y2="${height-padding}" stroke="currentColor" opacity=".25"/>
-      <polyline points="${points}" fill="none" stroke="#d9a441" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
-      ${samples.map((item, i) => `<circle cx="${x(i)}" cy="${y(item.rating)}" r="3.5" fill="#d9a441"><title>${item.rating}</title></circle>`).join("")}
-      <text x="${padding}" y="15" fill="currentColor" font-size="12">${max}</text>
-      <text x="${padding}" y="${height-5}" fill="currentColor" font-size="12">${min}</text>
-    </svg>
-    <div class="eg-row" style="justify-content:space-between">
-      <span class="eg-muted">First: ${samples[0].rating}</span>
-      <strong>Latest: ${samples[samples.length-1].rating}</strong>
-    </div>`;
+  const target=$("#eloHistory");if(!target)return;
+  const samples=[];
+  for(const g of [...games].reverse()){const h=getGameHeaders(g),c=playerColorForGame(g),r=Number(c==="w"?(h.WhiteElo||g.white?.rating):(h.BlackElo||g.black?.rating));if(Number.isFinite(r)&&r>0)samples.push({date:g.end_time||0,rating:r});}
+  if(samples.length<2){target.innerHTML=`<h3>Rating history</h3><p class="eg-muted">Not enough rating data in imported PGNs yet.</p>`;return;}
+  const p=samples.length>64?Array.from({length:64},(_,i)=>samples[Math.round(i*(samples.length-1)/63)]):samples;
+  const vals=p.map(v=>v.rating),lo=Math.floor((Math.min(...vals)-40)/50)*50,hi=Math.ceil((Math.max(...vals)+40)/50)*50,W=760,H=250,L=55,R=18,T=24,B=36;
+  const X=i=>L+i/Math.max(1,p.length-1)*(W-L-R),Y=v=>T+(hi-v)/Math.max(1,hi-lo)*(H-T-B),pts=p.map((v,i)=>[X(i),Y(v.rating)]),line=pts.map(v=>v.join(",")).join(" "),area=`${L},${H-B} ${line} ${W-R},${H-B}`;
+  const first=samples[0].rating,last=samples[samples.length-1].rating,change=last-first,date=v=>new Date(v*1000).toLocaleDateString(undefined,{month:"short",year:"2-digit"});
+  target.innerHTML=`<div class="eg-chart-head"><div><span class="eg-muted">CHESS.COM PERFORMANCE</span><h3>Rating history</h3><p class="eg-muted">${samples.length} rating samples</p></div><div class="eg-chart-current"><strong>${last}</strong><span class="${change>=0?"positive":"negative"}">${change>=0?"+":""}${change} overall</span></div></div>
+  <div class="eg-chart-wrap"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Rating history"><defs><linearGradient id="eloArea" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stop-color="#b8ed72" stop-opacity=".28"/><stop offset="100%" stop-color="#b8ed72" stop-opacity="0"/></linearGradient></defs>
+  ${[0,1,2,3].map(i=>{const v=hi-(hi-lo)*i/3,y=Y(v);return `<line x1="${L}" y1="${y}" x2="${W-R}" y2="${y}" class="eg-chart-grid"/><text x="${L-10}" y="${y+4}" text-anchor="end" class="eg-chart-label">${Math.round(v)}</text>`;}).join("")}
+  <polygon points="${area}" fill="url(#eloArea)"/><polyline points="${line}" fill="none" stroke="#b8ed72" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/><circle cx="${pts[pts.length-1][0]}" cy="${pts[pts.length-1][1]}" r="5" fill="#b8ed72"/>
+  <text x="${L}" y="${H-8}" class="eg-chart-label">${date(samples[0].date)}</text><text x="${W-R}" y="${H-8}" text-anchor="end" class="eg-chart-label">${date(samples[samples.length-1].date)}</text></svg></div>
+  <div class="eg-chart-foot"><span>Starting <b>${first}</b></span><span>Current <b>${last}</b></span></div>`;
 }
 
 /* ---------------- Statistics ---------------- */
@@ -1499,9 +1477,8 @@ async function sendChickenMessage(event) {
   const question = (input?.value || "").trim();
   if (!question) return;
 
-  if (!CHAT_PROXY_URL) {
-    appendChickenMessage("ChessChicken needs a private backend URL before it can connect. A GitHub Pages secret cannot be accessed securely from app.js.");
-    return;
+  if (!CHAT_PROXY_URL || !/^https:\/\//.test(CHAT_PROXY_URL)) {
+    appendChickenMessage("ChessChicken backend URL is not configured. Check CHAT_PROXY_URL in app.js."); return;
   }
 
   input.value = "";
@@ -1529,8 +1506,8 @@ async function sendChickenMessage(event) {
       })
     });
 
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.error || `Request failed (${response.status}).`);
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || data.message || `Backend request failed (${response.status}). Check Worker secret and allowed website origin.`);
     if (!data.answer) throw new Error("The backend returned an empty answer.");
 
     thinking.remove();
