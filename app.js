@@ -22,9 +22,10 @@ function pgnOpening(pgn) {
 function escapeHTML(s){return String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
 async function loadGames(username) {
   const status=$("#importStatus"); status.textContent="Connecting to Chess.com public archives…";
-  const profile=await fetch(ARCHIVE+encodeURIComponent(username));
-  if(!profile.ok) throw new Error(profile.status===404?"Player not found. Check the username.":"Could not read the public Chess.com profile.");
-  const archives=(await profile.json()).archives||[];
+  const archivesResponse=await fetch(ARCHIVE+encodeURIComponent(username.toLowerCase())+"/games/archives");
+  if(!archivesResponse.ok) throw new Error(archivesResponse.status===404?"Player or public game archives not found. Check the username.":`Chess.com archive request failed (HTTP ${archivesResponse.status}).`);
+  const archiveData=await archivesResponse.json();
+  const archives=Array.isArray(archiveData.archives)?archiveData.archives:[];
   if(!archives.length) throw new Error("No public game archives found for this player.");
   const recent=archives.slice(-12).reverse();
   let collected=[];
