@@ -25,7 +25,8 @@ const STORAGE = {
   username: "endgameUsername",
   games: "endgameGames",
   puzzles: "endgamePersonalPuzzles",
-  settings: "endgameSettings"
+  settings: "endgameSettings",
+  analysis: "endgameAnalysisV1"
 };
 
 const PIECE_NAMES = {
@@ -108,6 +109,54 @@ function saveGames() {
 function savePuzzles() {
   try { localStorage.setItem(STORAGE.puzzles, JSON.stringify(personalPuzzles)); }
   catch (e) { console.warn("Could not save puzzles:", e); }
+}
+
+const ANALYSIS_DB_NAME = "endgame-analysis";
+function openAnalysisDB() {
+  return new Promise((resolve, reject) => {
+    if (!("indexedDB" in window)) return reject(new Error("Persistent storage is unavailable."));
+    const request = indexedDB.open(ANALYSIS_DB_NAME, 1);
+    request.onupgradeneeded = () => {
+      if (!request.result.objectStoreNames.contains("scans")) request.result.createObjectStore("scans", {keyPath:"id"});
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+async function saveAnalysisResults() {
+  const db = await openAnalysisDB();
+  const payload = {
+    id:"latest", username:settings.username||"", savedAt:Date.now(),
+    gameKeys:analysedGames.map(item=>item.game?.url||item.gameUrl||String(item.game?.end_time||item.gameDate||"")),
+    allMoveAnalyses
+  };
+  await new Promise((resolve,reject)=>{
+    const tx=db.transaction("scans","readwrite");
+    tx.objectStore("scans").put(payload);
+    tx.oncomplete=resolve;
+    tx.onerror=()=>reject(tx.error);
+    tx.onabort=()=>reject(tx.error);
+  });
+  db.close();
+}
+async function restoreAnalysisResults() {
+  try {
+    const db=await openAnalysisDB();
+    const payload=await new Promise((resolve,reject)=>{
+      const tx=db.transaction("scans","readonly");
+      const req=tx.objectStore("scans").get("latest");
+      req.onsuccess=()=>resolve(req.result||null);
+      req.onerror=()=>reject(req.error);
+    });
+    db.close();
+    if(!payload||payload.username!==(settings.username||""))return;
+    allMoveAnalyses=Array.isArray(payload.allMoveAnalyses)?payload.allMoveAnalyses:[];
+    analysedGames=(payload.gameKeys||[]).map(key=>({game:games.find(g=>(g.url||String(g.end_time||""))===key)||null,gameUrl:key}));
+    if(!personalPuzzles.length&&allMoveAnalyses.length){
+      personalPuzzles=allMoveAnalyses.filter(m=>m.loss>=.3).sort((a,b)=>b.loss-a.loss).map((m,i)=>({...m,id:String(m.gameDate)+"-"+String(m.ply)+"-"+i,solved:false}));
+      savePuzzles();
+    }
+  } catch(error) { console.warn("Could not restore saved scan:",error); }
 }
 
 function setText(selector, value) {
@@ -562,15 +611,20 @@ function sameUciMove(move, uci) {
     (move.promotion || "") === (uci[4] || "");
 }
 
-function isMaterialSacrifice(chess,move) {
-  const after=safeChess(); if(!after||!move)return false;
+function isMaterialSacrifice(chess, move, afterEval) {
+  const after = safeChess();
+  if (!after || !move || !afterEval) return false;
   try {
     after.load(chess.fen());
-    if(!after.move({from:move.from,to:move.to,promotion:move.promotion||"q"}))return false;
-    const piece=after.get(move.to);
-    if(!piece||!["n","b","r","q"].includes(piece.type))return false;
-    return after.moves({verbose:true}).some(m=>m.to===move.to&&m.captured===piece.type);
-  }catch(_){return false;}
+    if (!after.move({from:move.from,to:move.to,promotion:move.promotion||"q"})) return false;
+    const piece = after.get(move.to);
+    if (!piece || !["n","b","r","q"].includes(piece.type)) return false;
+    const canTake = after.moves({verbose:true}).some(reply => reply.to===move.to && reply.captured===piece.type);
+    const bestTakes = !!afterEval.bestMove && afterEval.bestMove.slice(2,4)===move.to;
+    const forcedMate = Number(afterEval.score)<=-9000;
+    const keepsAdvantage = Number(afterEval.score)<=-150;
+    return forcedMate || (canTake && bestTakes && keepsAdvantage);
+  } catch (_) { return false; }
 }
 
 function explainMove(category, loss, move, bestMove) {
@@ -622,7 +676,7 @@ async function analyseSingleGame(game, options = {}) {
         const temp = safeChess();
         if (temp) {
           temp.load(beforeFen);
-          brilliant = isMaterialSacrifice(temp, move);
+          brilliant = isMaterialSacrifice(temp, move, after);
         }
       }
 
@@ -684,7 +738,7 @@ function countCategories(moves) {
 
 function estimateAccuracy(moves) {
   if(!moves?.length)return null;
-  const acpl=moves.reduce((s,m)=>s+Math.max(0,m.loss||0)*100,0)/moves.length;
+  const acpl=moves.reduce((s,m)=>s+Math.max(0,m.loss||0),0)/moves.length;
   return clamp(103.1668*Math.exp(-0.04354*acpl)-3.1669,0,100);
 }
 function renderGameAnalysis(result) {
@@ -746,58 +800,41 @@ function summarizeWeaknesses(records) {
     .sort((a, b) => b.count * b.averageLoss - a.count * a.averageLoss);
 }
 
+
 async function runWeaknessScan() {
   if (!games.length) return showMessage("Import your Chess.com games first.", "error");
   if (massAnalysisRunning) return;
-
-  massAnalysisRunning = true;
-  allMoveAnalyses = [];
-  analysedGames = [];
-
-  const button = $("#weaknessScanBtn") || $("#analyseAllBtn");
-  if (button) { button.disabled = true; button.textContent = "Scanning..."; }
-
-  const progress = $("#weaknessProgress");
-  const bar = $("#weaknessProgressBar");
-  const sample = games.slice(0, SCAN_GAME_LIMIT);
-
+  massAnalysisRunning=true;
+  const button=$("#weaknessScanBtn")||$("#analyseAllBtn");
+  if(button){button.disabled=true;button.textContent="Scanning...";}
+  const progress=$("#weaknessProgress"),bar=$("#weaknessProgressBar");
+  const done=new Set(analysedGames.map(item=>item.game?.url||item.gameUrl||String(item.game?.end_time||item.gameDate||"")));
+  const pending=games.slice(0,SCAN_GAME_LIMIT).filter(game=>!done.has(game.url||String(game.end_time||"")));
   try {
-    for (let i = 0; i < sample.length; i++) {
-      setText("#weaknessProgressText", `Analysing game ${i + 1} of ${sample.length}`);
-      if (progress) progress.style.display = "block";
-      if (bar) bar.style.width = `${(i + 1) / sample.length * 100}%`;
-
+    if(!pending.length)showMessage("All imported games already have saved analysis.","success");
+    for(let i=0;i<pending.length;i++){
+      setText("#weaknessProgressText","Analysing game "+(i+1)+" of "+pending.length+" new games");
+      if(progress)progress.style.display="block";
+      if(bar)bar.style.width=((i+1)/pending.length*100)+"%";
       try {
-        const result = await analyseSingleGame(sample[i], { depth: Math.min(settings.depth, 8) });
+        const result=await analyseSingleGame(pending[i],{depth:Math.min(settings.depth,8)});
         analysedGames.push(result);
         allMoveAnalyses.push(...result.moves);
-      } catch (error) {
-        console.warn("Skipping game:", error);
-      }
+        await saveAnalysisResults();
+      } catch(error){console.warn("Skipping game:",error);}
       await sleep(0);
     }
-
-    personalPuzzles = allMoveAnalyses
-      .filter(item => item.loss >= .3)
-      .sort((a, b) => b.loss - a.loss)
-      .map((item, index) => ({
-        ...item,
-        id: `${item.gameDate}-${item.ply}-${index}`,
-        solved: false
-      }));
-
+    personalPuzzles=allMoveAnalyses.filter(item=>item.loss>=.3).sort((a,b)=>b.loss-a.loss)
+      .map((item,index)=>({...item,id:String(item.gameDate)+"-"+String(item.ply)+"-"+index,solved:false}));
     savePuzzles();
-    renderWeaknessReport();
-    renderPersonalPuzzles();
-    renderStatistics();renderBrilliants();renderDeepDive();
-    showMessage("Full game scan complete.", "success");
-  } catch (error) {
-    console.error(error);
-    showMessage(error.message || "Weakness scan failed.", "error");
-  } finally {
-    massAnalysisRunning = false;
-    if (button) { button.disabled = false; button.textContent = "Scan my games"; }
-    setText("#weaknessProgressText", `Analysed ${analysedGames.length} games.`);
+    await saveAnalysisResults();
+    renderWeaknessReport();renderPersonalPuzzles();renderStatistics();renderBrilliants();renderDeepDive();
+    showMessage("Game scan saved. Your results will be here next time.","success");
+  } catch(error){console.error(error);showMessage(error.message||"Weakness scan failed.","error");}
+  finally {
+    massAnalysisRunning=false;
+    if(button){button.disabled=false;button.textContent="Scan my games";}
+    setText("#weaknessProgressText","Analysed "+analysedGames.length+" games. Saved on this browser.");
   }
 }
 
@@ -1645,6 +1682,7 @@ function bindPageControls() {
 async function bootEndgame() {
   bindNavigation();
   bindPageControls();
+  await restoreAnalysisResults();
 
   renderDashboard();
   renderGames();
