@@ -30,6 +30,39 @@ function startStockfish() {
 }
 
 startStockfish();
+function evaluatePosition(fen, depth = 12) {
+  return new Promise((resolve, reject) => {
+    if (!engineReady) {
+      reject(new Error("Stockfish is not ready."));
+      return;
+    }
+
+    const handler = (event) => {
+      const message = String(event.data);
+
+      if (message.startsWith("info") && message.includes("score")) {
+        const cp = message.match(/score cp (-?\d+)/);
+        const mate = message.match(/score mate (-?\d+)/);
+
+        if (cp || mate) {
+          window.lastEngineScore = cp
+            ? { type: "cp", value: Number(cp[1]) }
+            : { type: "mate", value: Number(mate[1]) };
+        }
+      }
+
+      if (message.startsWith("bestmove")) {
+        stockfish.removeEventListener("message", handler);
+        resolve(window.lastEngineScore || null);
+      }
+    };
+
+    window.lastEngineScore = null;
+    stockfish.addEventListener("message", handler);
+    stockfish.postMessage("position fen " + fen);
+    stockfish.postMessage("go depth " + depth);
+  });
+}
 const $ = s => document.querySelector(s);
 let games = [], currentTab = "overview";
 const chess = window.Chess ? new Chess() : null;
