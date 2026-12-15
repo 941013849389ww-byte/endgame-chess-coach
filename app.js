@@ -1272,7 +1272,6 @@ async function searchOpeningExplorer(fen = "startpos") {
   return fetchJSON(`${OPENING_API}?${params}`);
 }
 
-async 
 function renderOpeningLab(){
   const target=$("#openingLab")||$("#openingContent");if(!target)return;
   const counts={};
