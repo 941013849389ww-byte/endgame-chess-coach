@@ -19,7 +19,7 @@ const STOCKFISH_JS = "./stockfish-19-lite-single.js";
 
 // Set this to your private backend URL when you have one.
 // Never put a Groq API key here.
-const CHAT_PROXY_URL = "";
+const CHAT_PROXY_URL = "https://hidden-pine-e19c.941013849389ww.workers.dev/";
 
 const STORAGE = {
   username: "endgameUsername",
