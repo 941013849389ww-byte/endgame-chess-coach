@@ -12,6 +12,19 @@ const $ = s => document.querySelector(s);
 
 let games = [];
 let currentTab = "overview";
+/* REMEMBER CHESS.COM USERNAME */
+
+$("#usernameForm").addEventListener("submit", async e => {
+  e.preventDefault();
+
+  const username = $("#username").value.trim();
+  if (!username) return;
+
+  localStorage.setItem("endgameUsername", username);
+    $("#username").value = savedUsername;
+    $("#usernameForm").requestSubmit();
+  }
+});
 let massAnalysisRunning = false;
 let massAnalysisResults = [];
 
