@@ -24,3 +24,8 @@ body{background:radial-gradient(ellipse at 68% -12%,#25404a 0,transparent 38%),l
 #gamesList,#openingLab,#statisticsContent,#weaknessReport{display:grid;gap:12px}#gamesList .eg-line,#weaknessReport .eg-line{background:#121d29;border:1px solid #ffffff10;border-radius:12px;padding:14px}
 #personalPuzzleList{margin-top:12px}#trainerBoard{margin-top:18px}input:focus,select:focus,textarea:focus{outline:2px solid #b8ed7270;outline-offset:1px}
 @media(max-width:700px){.main{padding:20px 13px}.eg-analysis-hero{padding:17px}.eg-accuracy-ring{width:72px;height:72px;flex-basis:72px}.eg-chart-head{align-items:flex-start}}
+
+.eg-board .eg-square[draggable=true]{cursor:grab;touch-action:manipulation}.eg-original-line{margin:14px 0;padding:16px;border:1px solid #b8ed7240;border-radius:14px;background:linear-gradient(120deg,#1b302c,#15232d)}.eg-original-line[hidden]{display:none}
+.eg-puzzle-head{padding:18px;border-radius:16px;background:linear-gradient(120deg,#1b3534,#172536);border:1px solid #b8ed7233}.eg-puzzle-head h3{margin:7px 0}.eg-puzzle-controls{margin:14px 0}.eg-puzzle-controls select{background:#152331;color:#e9f1f6;border:1px solid #34495c;border-radius:10px;padding:11px;min-width:170px}
+.eg-deep-hero{padding:27px;border-radius:18px;background:radial-gradient(circle at 85% 20%,#46684a88,transparent 36%),linear-gradient(120deg,#1b3534,#182536);border:1px solid #b8ed7233;margin:14px 0}.eg-deep-hero h3{font-size:clamp(23px,3vw,34px);margin:8px 0}.eg-deep-hero p{color:#b4c6c1;max-width:680px}
+.eg-brilliant{border-color:#b8ed7240;background:linear-gradient(135deg,#20352c,#131e28)}#brilliantsContent,#deepDiveContent{display:grid;gap:14px}
