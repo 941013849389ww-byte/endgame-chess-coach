@@ -1,7 +1,7 @@
 
 /* =========================================================
-   ENDGAME — CHESS.COM IMPORTER + STOCKFISH 19
-   Game Review · Improved Board · Mass Analysis
+   ENDGAME — CHESS.COM + STOCKFISH 19
+   Custom Board · SVG Pieces · Mass Analysis · Weaknesses
    ========================================================= */
 
 let stockfish = null;
@@ -12,35 +12,23 @@ const $ = s => document.querySelector(s);
 
 let games = [];
 let currentTab = "overview";
-/* REMEMBER CHESS.COM USERNAME */
-
-$("#usernameForm").addEventListener("submit", async e => {
-  e.preventDefault();
-
-  const username = $("#username").value.trim();
-  if (!username) return;
-
-  localStorage.setItem("endgameUsername", username);
-    $("#username").value = savedUsername;
-    $("#usernameForm").requestSubmit();
-  }
-});
 let massAnalysisRunning = false;
 let massAnalysisResults = [];
 
 const ARCHIVE = "https://api.chess.com/pub/player/";
 const OPENING_API = "https://explorer.lichess.ovh/lichess";
 
+// Supplied chessboard image
+const BOARD_IMAGE =
+  "https://img.magnific.com/premium-vector/chessboard-black-white-vector-illustration-isolated-white_1418797-61.jpg?semt=ais_hybrid&w=740&q=80";
+
+// Chessnut SVG pieces — Apache 2.0
+const PIECE_BASE =
+  "https://raw.githubusercontent.com/lichess-org/lila/master/public/piece/chessnut/";
+
 const moveCategories = [
-  "Brilliant",
-  "Great",
-  "Best",
-  "Excellent",
-  "Good",
-  "Inaccuracy",
-  "Mistake",
-  "Blunder",
-  "Missed win"
+  "Brilliant", "Great", "Best", "Excellent", "Good",
+  "Inaccuracy", "Mistake", "Blunder", "Missed win"
 ];
 
 const moveIcons = {
@@ -110,18 +98,7 @@ function evaluatePosition(fen, depth = 12) {
 
     let score = null;
     let finished = false;
-
-    const cleanup = () => {
-      stockfish.removeEventListener("message", handler);
-      clearTimeout(timeout);
-    };
-
-    const finish = result => {
-      if (finished) return;
-      finished = true;
-      cleanup();
-      resolve(result);
-    };
+    let timeout;
 
     const handler = event => {
       const message = String(event.data);
@@ -142,9 +119,19 @@ function evaluatePosition(fen, depth = 12) {
       }
     };
 
-    const timeout = setTimeout(() => {
-      cleanup();
-      reject(new Error("Stockfish timed out. Try again."));
+    function finish(result, error = null) {
+      if (finished) return;
+      finished = true;
+
+      stockfish.removeEventListener("message", handler);
+      clearTimeout(timeout);
+
+      if (error) reject(error);
+      else resolve(result);
+    }
+
+    timeout = setTimeout(() => {
+      finish(null, new Error("Stockfish timed out. Try again."));
     }, 60000);
 
     stockfish.addEventListener("message", handler);
@@ -161,7 +148,6 @@ window.testEngine = async () => {
   const result = await evaluatePosition(
     "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
   );
-
   console.log("Stockfish test:", result);
 };
 
@@ -200,8 +186,26 @@ function getAccuracy(rows) {
 }
 
 /* =========================================================
-   PGN ANALYSIS
+   GENERAL HELPERS
    ========================================================= */
+
+function escapeHTML(s) {
+  return String(s ?? "").replace(/[&<>"']/g, c => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;"
+  }[c]));
+}
+
+function pgnOpening(pgn) {
+  const m = pgn.match(/\[Opening "([^"]+)"\]/);
+  if (m) return m[1];
+
+  const eco = pgn.match(/\[ECO "([^"]+)"\]/);
+  return eco ? `ECO ${eco[1]}` : "Unclassified";
+}
 
 function loadPGN(pgn) {
   const parsed = new Chess();
@@ -220,6 +224,10 @@ function loadPGN(pgn) {
 
   return sans;
 }
+
+/* =========================================================
+   FULL GAME ANALYSIS
+   ========================================================= */
 
 async function analysePGN(pgn, progress) {
   if (!engineReady) {
@@ -248,8 +256,6 @@ async function analysePGN(pgn, progress) {
     const afterScore = -scoreToCp(after.score);
 
     const loss = Math.max(0, (beforeScore - afterScore) / 100);
-    const best = before.bestmove === uci;
-    const category = classifyMove(loss, best);
 
     rows.push({
       number: i + 1,
@@ -260,7 +266,7 @@ async function analysePGN(pgn, progress) {
       afterFen,
       bestmove: before.bestmove,
       loss,
-      category
+      category: classifyMove(loss, before.bestmove === uci)
     });
   }
 
@@ -285,7 +291,7 @@ const resultFor = (g, username) => {
     result = white ? "loss" : "win";
   } else if (
     ["checkmated", "timeout", "resigned", "abandoned",
-     "kingofthehill", "threecheck"].includes(mine?.result)
+      "kingofthehill", "threecheck"].includes(mine?.result)
   ) {
     result = "loss";
   } else if (
@@ -301,24 +307,6 @@ const resultFor = (g, username) => {
     opponent: theirs?.username || "Unknown"
   };
 };
-
-function pgnOpening(pgn) {
-  const m = pgn.match(/\[Opening "([^"]+)"\]/);
-  if (m) return m[1];
-
-  const eco = pgn.match(/\[ECO "([^"]+)"\]/);
-  return eco ? `ECO ${eco[1]}` : "Unclassified";
-}
-
-function escapeHTML(s) {
-  return String(s ?? "").replace(/[&<>"']/g, c => ({
-    "&": "&amp;",
-    "<": "&lt;",
-    ">": "&gt;",
-    '"': "&quot;",
-    "'": "&#39;"
-  }[c]));
-}
 
 async function loadGames(username) {
   const status = $("#importStatus");
@@ -343,14 +331,15 @@ async function loadGames(username) {
     : [];
 
   if (!archives.length) {
-    throw new Error("No public game archives found for this player.");
+    throw new Error("No public game archives found.");
   }
 
   const recent = archives.slice(-12).reverse();
   let collected = [];
 
   for (let i = 0; i < recent.length; i++) {
-    status.textContent = `Importing archive ${i + 1} of ${recent.length}…`;
+    status.textContent =
+      `Importing archive ${i + 1} of ${recent.length}…`;
 
     const res = await fetch(recent[i]);
     if (!res.ok) continue;
@@ -364,15 +353,25 @@ async function loadGames(username) {
     .slice(0, 500);
 }
 
+/* =========================================================
+   REMEMBER USERNAME + IMPORT FORM
+   ========================================================= */
+
 $("#usernameForm").addEventListener("submit", async e => {
   e.preventDefault();
 
   const username = $("#username").value.trim();
   if (!username) return;
 
-  const btn = e.submitter;
-  btn.disabled = true;
-  btn.textContent = "Importing…";
+  localStorage.setItem("endgameUsername", username);
+
+  const btn = e.submitter ||
+    $("#usernameForm").querySelector('[type="submit"]');
+
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "Importing…";
+  }
 
   try {
     games = await loadGames(username);
@@ -390,14 +389,33 @@ $("#usernameForm").addEventListener("submit", async e => {
     renderDashboard();
 
     $("#importStatus").textContent = `Imported ${games.length} games.`;
+    $("#importStatus").style.color = "";
   } catch (err) {
     $("#importStatus").textContent = err.message;
     $("#importStatus").style.color = "var(--red)";
   } finally {
-    btn.disabled = false;
-    btn.innerHTML = 'Import games <span>↗</span>';
+    if (btn) {
+      btn.disabled = false;
+      btn.innerHTML = 'Import games <span>↗</span>';
+    }
   }
 });
+
+// Restore only after the submit handler exists.
+function restoreUsername() {
+  const saved = localStorage.getItem("endgameUsername");
+
+  if (saved && $("#username") && $("#usernameForm")) {
+    $("#username").value = saved;
+    $("#usernameForm").requestSubmit();
+  }
+}
+
+if (document.readyState === "loading") {
+  document.addEventListener("DOMContentLoaded", restoreUsername);
+} else {
+  restoreUsername();
+}
 
 /* =========================================================
    DASHBOARD
@@ -438,10 +456,8 @@ function renderDashboard() {
 
   stats.forEach(x => {
     const op = pgnOpening(x.g.pgn || "");
-
     openingCounts[op] ??= { n: 0, w: 0 };
     openingCounts[op].n++;
-
     if (x.result === "win") openingCounts[op].w++;
   });
 
@@ -475,22 +491,25 @@ function renderDashboard() {
     </div>
 
     <div class="focus-item" style="margin-top:16px">
-      <h3 style="margin-top:0">✦ Mass Game Analysis</h3>
-
+      <h3>♟ Mass Game Analysis</h3>
       <p class="muted">
-        Scan your 100 most recent games for recurring mistakes
-        and opening weaknesses.
+        Evaluate every move you played in your 100 most recent games.
       </p>
 
       <button class="primary" id="massAnalyseButton"
-        onclick="massAnalyse()"
-        style="width:100%;padding:14px">
+        onclick="massAnalyse()" style="width:100%;padding:14px">
         ✦ Analyse Last 100 Games
       </button>
 
       <p class="muted" id="massAnalyseProgress" aria-live="polite">
         Stockfish ${engineReady ? "is ready." : "is starting…"}
       </p>
+
+      <div style="height:8px;background:var(--border,#333);border-radius:8px;overflow:hidden">
+        <div id="massAnalysisBar"
+          style="height:100%;width:0%;background:#22c55e;transition:width .2s">
+        </div>
+      </div>
     </div>
   `;
 
@@ -518,7 +537,8 @@ function renderGames() {
         <td>${escapeHTML(pgnOpening(x.g.pgn || ""))}</td>
         <td><button class="action-btn" onclick="openGame(${x.i})">Inspect ↗</button></td>
       </tr>
-    `).join("") || '<tr><td colspan="5" class="muted">No games match this filter.</td></tr>';
+    `).join("") ||
+    '<tr><td colspan="5" class="muted">No games match this filter.</td></tr>';
 }
 
 $("#gameFilter").addEventListener("change", renderGames);
@@ -543,29 +563,11 @@ function countList(rows, color) {
   const counts = moveCounts(rows, color);
 
   return moveCategories.map(category => `
-    <div style="
-      display:flex;
-      justify-content:space-between;
-      align-items:center;
-      padding:9px 10px;
-      border-bottom:1px solid var(--border,#333);
-    ">
-      <span style="
-        display:inline-flex;
-        align-items:center;
-        gap:8px;
-        color:${categoryColors[category]};
-        font-weight:700;
-      ">
-        <span style="
-          display:inline-flex;
-          width:24px;
-          height:24px;
-          align-items:center;
-          justify-content:center;
-          border-radius:7px;
-          background:${categoryColors[category]}22;
-        ">${moveIcons[category]}</span>
+    <div style="display:flex;justify-content:space-between;align-items:center;padding:9px 10px;border-bottom:1px solid var(--border,#333)">
+      <span style="display:inline-flex;align-items:center;gap:8px;color:${categoryColors[category]};font-weight:700">
+        <span style="display:inline-flex;width:24px;height:24px;align-items:center;justify-content:center;border-radius:7px;background:${categoryColors[category]}22">
+          ${moveIcons[category]}
+        </span>
         ${category}
       </span>
       <b>${counts[category]}</b>
@@ -574,81 +576,139 @@ function countList(rows, color) {
 }
 
 /* =========================================================
-   IMPROVED REVIEW BOARD
+   CUSTOM IMAGE BOARD + SVG PIECES
    ========================================================= */
 
-function renderMoveBoard(fen, move = null) {
+function renderMoveBoard(fen, move = null, flip = false) {
   const board = new Chess(fen);
   const pieces = board.board();
-
-  const symbols = {
-    wk: "♔", wq: "♕", wr: "♖", wb: "♗", wn: "♘", wp: "♙",
-    bk: "♚", bq: "♛", br: "♜", bb: "♝", bn: "♞", bp: "♟"
-  };
 
   const highlightSquare = move?.uci?.slice(2, 4);
   const category = move?.category;
   const icon = category ? moveIcons[category] : "";
   const color = category ? categoryColors[category] : "";
 
+  let squares = "";
+
+  for (let displayRow = 0; displayRow < 8; displayRow++) {
+    for (let displayCol = 0; displayCol < 8; displayCol++) {
+      const row = flip ? 7 - displayRow : displayRow;
+      const col = flip ? 7 - displayCol : displayCol;
+
+      const piece = pieces[row][col];
+      const square = "abcdefgh"[col] + (8 - row);
+      const highlighted = square === highlightSquare;
+
+      let pieceHTML = "";
+
+      if (piece) {
+        const pieceKey = piece.color + piece.type.toUpperCase();
+        const pieceURL = PIECE_BASE + pieceKey + ".svg";
+
+        pieceHTML = `
+          <img
+            src="${pieceURL}"
+            alt="${piece.color === "w" ? "White" : "Black"} ${piece.type}"
+            draggable="false"
+            loading="eager"
+            style="
+              display:block;
+              width:88%;
+              height:88%;
+              object-fit:contain;
+              pointer-events:none;
+              user-select:none;
+              filter:drop-shadow(0 1px 1px rgba(0,0,0,.25));
+              z-index:1;
+            "
+          >
+        `;
+      }
+
+      squares += `
+        <div data-square="${square}" style="
+          position:relative;
+          display:flex;
+          align-items:center;
+          justify-content:center;
+          min-width:0;
+          min-height:0;
+          overflow:hidden;
+          background:${highlighted ? "rgba(244,190,45,.55)" : "transparent"};
+          box-shadow:${highlighted ? "inset 0 0 0 3px #f4be2d" : "none"};
+        ">
+          ${pieceHTML}
+
+          ${highlighted && icon ? `
+            <span style="
+              position:absolute;
+              top:3%;
+              right:3%;
+              width:27%;
+              height:27%;
+              min-width:16px;
+              min-height:16px;
+              display:flex;
+              align-items:center;
+              justify-content:center;
+              border-radius:50%;
+              background:${color};
+              color:#111;
+              border:2px solid white;
+              font-size:clamp(10px,2.5vw,15px);
+              font-weight:900;
+              line-height:1;
+              box-shadow:0 2px 5px #0008;
+              z-index:3;
+              pointer-events:none;
+            ">${icon}</span>
+          ` : ""}
+        </div>
+      `;
+    }
+  }
+
   return `
     <div style="
-      display:grid;
-      grid-template-columns:repeat(8,minmax(0,1fr));
+      position:relative;
       width:100%;
       max-width:440px;
       aspect-ratio:1;
-      border:3px solid #333;
-      border-radius:8px;
+      min-width:0;
+      margin:0 auto;
       overflow:hidden;
-      box-shadow:0 8px 24px #0003;
+      border-radius:5px;
+      box-shadow:0 8px 24px #0005;
+      background:#fff;
     ">
-      ${pieces.flat().map((piece, index) => {
-        const row = Math.floor(index / 8);
-        const col = index % 8;
-        const square = "abcdefgh"[col] + (8 - row);
-        const light = (row + col) % 2 === 0;
-        const key = piece ? piece.color + piece.type : "";
-        const highlighted = square === highlightSquare;
+      <img
+        src="${BOARD_IMAGE}"
+        alt="Chessboard"
+        draggable="false"
+        style="
+          position:absolute;
+          inset:0;
+          display:block;
+          width:100%;
+          height:100%;
+          object-fit:fill;
+          pointer-events:none;
+          user-select:none;
+        "
+        onerror="this.style.display='none';this.parentElement.style.background='repeating-conic-gradient(#fff 0% 25%,#222 0% 50%) 50% / 25% 25%'"
+      >
 
-        return `
-          <div style="
-            position:relative;
-            display:flex;
-            align-items:center;
-            justify-content:center;
-            background:${highlighted ? "#d9b84b" : light ? "#f0d9b5" : "#b58863"};
-            font-size:clamp(20px,5vw,43px);
-            color:${piece?.color === "w" ? "#fff" : "#171717"};
-            text-shadow:0 1px 3px #555;
-            overflow:visible;
-          ">
-            ${symbols[key] || ""}
-
-            ${highlighted && icon ? `
-              <span style="
-                position:absolute;
-                top:2px;
-                right:2px;
-                width:clamp(17px,5vw,25px);
-                height:clamp(17px,5vw,25px);
-                display:flex;
-                align-items:center;
-                justify-content:center;
-                border-radius:50%;
-                background:${color};
-                color:#111;
-                border:2px solid rgba(255,255,255,.9);
-                font-size:clamp(10px,2.8vw,14px);
-                font-weight:900;
-                line-height:1;
-                box-shadow:0 2px 5px #0008;
-                z-index:2;
-              ">${icon}</span>
-            ` : ""}
-          </div>
-        `;
-      }).join("")}
+      <div style="
+        position:absolute;
+        inset:0;
+        display:grid;
+        grid-template-columns:repeat(8,minmax(0,1fr));
+        grid-template-rows:repeat(8,minmax(0,1fr));
+        width:100%;
+        height:100%;
+      ">
+        ${squares}
+      </div>
     </div>
   `;
 }
@@ -666,9 +726,6 @@ function renderReview(gameIndex, rows, selected = 0) {
 
   const mine = rows.filter(m => m.color === mineColor);
   const theirs = rows.filter(m => m.color === opponentColor);
-
-  const mineAccuracy = getAccuracy(mine);
-  const theirAccuracy = getAccuracy(theirs);
 
   const current = rows[selected];
 
@@ -690,163 +747,68 @@ function renderReview(gameIndex, rows, selected = 0) {
         · ${rows.length} moves analysed
       </p>
 
-      <div style="
-        display:grid;
-        grid-template-columns:repeat(auto-fit,minmax(230px,1fr));
-        gap:15px;
-        margin:20px 0;
-      ">
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:15px;margin:20px 0">
         <div class="focus-item">
           <h3>You</h3>
-
-          <div style="font-size:34px;font-weight:bold">
-            ${mineAccuracy.toFixed(1)}%
-          </div>
-
+          <div style="font-size:34px;font-weight:bold">${getAccuracy(mine).toFixed(1)}%</div>
           <small>Estimated accuracy</small>
-
-          <div style="margin-top:12px">
-            ${countList(rows, mineColor)}
-          </div>
+          <div style="margin-top:12px">${countList(rows, mineColor)}</div>
         </div>
 
         <div class="focus-item">
           <h3>${escapeHTML(info.opponent)}</h3>
-
-          <div style="font-size:34px;font-weight:bold">
-            ${theirAccuracy.toFixed(1)}%
-          </div>
-
+          <div style="font-size:34px;font-weight:bold">${getAccuracy(theirs).toFixed(1)}%</div>
           <small>Estimated accuracy</small>
-
-          <div style="margin-top:12px">
-            ${countList(rows, opponentColor)}
-          </div>
+          <div style="margin-top:12px">${countList(rows, opponentColor)}</div>
         </div>
       </div>
 
       <h3>Deep Analyse</h3>
 
-      <div style="
-        display:grid;
-        grid-template-columns:repeat(auto-fit,minmax(280px,1fr));
-        gap:20px;
-        align-items:start;
-      ">
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:20px;align-items:start">
         <div>
           <div id="reviewBoard">
-            ${renderMoveBoard(displayedFen, current)}
+            ${renderMoveBoard(displayedFen, current, !info.white)}
           </div>
 
-          <div style="
-            display:flex;
-            justify-content:space-between;
-            gap:10px;
-            margin:14px 0;
-          ">
-            <button class="action-btn" id="previousMove"
-              ${selected === 0 ? "disabled" : ""}>
-              ← Back
-            </button>
-
-            <button class="action-btn" id="nextMove"
-              ${selected >= rows.length - 1 ? "disabled" : ""}>
-              Forward →
-            </button>
+          <div style="display:flex;justify-content:space-between;gap:10px;margin:14px 0">
+            <button class="action-btn" id="previousMove" ${selected === 0 ? "disabled" : ""}>← Back</button>
+            <button class="action-btn" id="nextMove" ${selected >= rows.length - 1 ? "disabled" : ""}>Forward →</button>
           </div>
 
           <div class="focus-item" id="selectedMoveInfo">
             ${current ? `
               <h3>Move ${current.number}</h3>
-
               <p style="font-size:20px;font-weight:bold">
-                ${current.color === mineColor ? "Your move" : "Opponent's move"}
-                · ${escapeHTML(current.san)}
+                ${current.color === mineColor ? "Your move" : "Opponent's move"} · ${escapeHTML(current.san)}
               </p>
-
-              <h3 style="
-                display:flex;
-                align-items:center;
-                gap:8px;
-                color:${categoryColors[current.category]}
-              ">
-                <span style="
-                  display:inline-flex;
-                  width:30px;
-                  height:30px;
-                  align-items:center;
-                  justify-content:center;
-                  border-radius:9px;
-                  background:${categoryColors[current.category]}22;
-                ">${moveIcons[current.category]}</span>
-                ${current.category}
+              <h3 style="color:${categoryColors[current.category]}">
+                ${moveIcons[current.category]} ${current.category}
               </h3>
-
-              <small>
-                Estimated evaluation loss:
-                ${current.loss.toFixed(2)} pawns
-              </small>
-
-              <p class="muted">
-                Best engine move:
-                ${escapeHTML(current.bestmove || "Unavailable")}
-              </p>
+              <small>Estimated evaluation loss: ${current.loss.toFixed(2)} pawns</small>
+              <p class="muted">Best engine move: ${escapeHTML(current.bestmove || "Unavailable")}</p>
             ` : "No moves found."}
           </div>
         </div>
 
         <div>
           <h3>Every move</h3>
-
-          <div style="
-            max-height:520px;
-            overflow-y:auto;
-            border:1px solid var(--border,#333);
-            border-radius:8px;
-          ">
+          <div style="max-height:520px;overflow-y:auto;border:1px solid var(--border,#333);border-radius:8px">
             ${rows.map((move, index) => `
-              <button
-                class="review-move"
-                data-move="${index}"
-                style="
-                  display:flex;
-                  justify-content:space-between;
-                  align-items:center;
-                  gap:8px;
-                  width:100%;
-                  padding:11px;
-                  text-align:left;
-                  border:0;
-                  border-bottom:1px solid var(--border,#333);
-                  background:${index === selected ? "var(--panel,#333)" : "transparent"};
-                  color:inherit;
-                  cursor:pointer;
-                "
-              >
+              <button class="review-move" data-move="${index}" style="
+                display:flex;justify-content:space-between;align-items:center;gap:8px;
+                width:100%;padding:11px;text-align:left;border:0;
+                border-bottom:1px solid var(--border,#333);
+                background:${index === selected ? "var(--panel,#333)" : "transparent"};
+                color:inherit;cursor:pointer
+              ">
                 <span>
                   <small>${move.number}. </small>
                   ${move.color === mineColor ? "You" : "Opponent"}
                   · <b>${escapeHTML(move.san)}</b>
                 </span>
-
-                <span style="
-                  display:inline-flex;
-                  align-items:center;
-                  gap:6px;
-                  color:${categoryColors[move.category]};
-                  font-weight:800;
-                  white-space:nowrap;
-                ">
-                  <span style="
-                    display:inline-flex;
-                    width:23px;
-                    height:23px;
-                    align-items:center;
-                    justify-content:center;
-                    border-radius:7px;
-                    background:${categoryColors[move.category]}22;
-                  ">${moveIcons[move.category]}</span>
-                  ${move.category}
+                <span style="color:${categoryColors[move.category]};font-weight:800;white-space:nowrap">
+                  ${moveIcons[move.category]} ${move.category}
                 </span>
               </button>
             `).join("")}
@@ -854,8 +816,7 @@ function renderReview(gameIndex, rows, selected = 0) {
         </div>
       </div>
 
-      <button class="action-btn" style="margin-top:20px"
-        onclick="openGame(${gameIndex})">
+      <button class="action-btn" style="margin-top:20px" onclick="openGame(${gameIndex})">
         ← Back to game
       </button>
     </div>
@@ -866,13 +827,8 @@ function renderReview(gameIndex, rows, selected = 0) {
     renderReview(gameIndex, rows, index);
   };
 
-  $("#previousMove").addEventListener("click", () => {
-    selectMove(selected - 1);
-  });
-
-  $("#nextMove").addEventListener("click", () => {
-    selectMove(selected + 1);
-  });
+  $("#previousMove").addEventListener("click", () => selectMove(selected - 1));
+  $("#nextMove").addEventListener("click", () => selectMove(selected + 1));
 
   document.querySelectorAll(".review-move").forEach(button => {
     button.addEventListener("click", () => {
@@ -887,29 +843,20 @@ function renderReview(gameIndex, rows, selected = 0) {
 
 window.openGame = i => {
   const game = games[i];
+  if (!game) return;
 
   showTab("games");
 
   $("#tabContent").innerHTML = `
     <div class="tab-panel">
       <div class="eyebrow">GAME INSPECTOR</div>
-
-      <h2>
-        ${escapeHTML(game.white?.username)} vs
-        ${escapeHTML(game.black?.username)}
-      </h2>
-
+      <h2>${escapeHTML(game.white?.username)} vs ${escapeHTML(game.black?.username)}</h2>
       <p class="muted">
         ${escapeHTML(pgnOpening(game.pgn || ""))}
         · ${new Date((game.end_time || 0) * 1000).toLocaleString()}
       </p>
-
       <p>Analyse the entire game with Stockfish 19.</p>
-
-      <button class="action-btn" id="analyseButton">
-        Deep Analyse
-      </button>
-
+      <button class="action-btn" id="analyseButton">Deep Analyse</button>
       <p class="muted" id="analysisProgress">
         Stockfish ${engineReady ? "is ready." : "is starting…"}
       </p>
@@ -942,23 +889,13 @@ window.analyseGame = async i => {
 };
 
 /* =========================================================
-   MASS ANALYSIS — LAST 100 GAMES
+   MASS ANALYSIS — EVERY PLAYER MOVE
    ========================================================= */
 
-/*
-  The quick scan samples approximately every fourth move
-  played by you. This reduces the number of engine
-  evaluations considerably compared with a full deep review.
-
-  The results are therefore a screening report, not a
-  full move-by-move analysis of all 100 games.
-*/
-
-async function analysePGNFast(pgn, onProgress) {
+async function analysePGNFast(pgn, mineColor, onProgress) {
   const sans = loadPGN(pgn);
   const replay = new Chess();
   const rows = [];
-
   let ownMoveCount = 0;
 
   for (let i = 0; i < sans.length; i++) {
@@ -970,32 +907,21 @@ async function analysePGNFast(pgn, onProgress) {
     const afterFen = replay.fen();
     const uci = played.from + played.to + (played.promotion || "");
 
-    const isOwnMove = played.color ===
-      (resultForCurrentGameWhite ? "w" : "b");
-
-    /*
-      Sample every fourth move by the user.
-      Always include the first two of their moves.
-    */
-
-    let shouldAnalyse = false;
-
-    if (isOwnMove) {
+    if (played.color === mineColor) {
       ownMoveCount++;
-      shouldAnalyse = ownMoveCount <= 2 || ownMoveCount % 4 === 0;
-    }
 
-    if (shouldAnalyse) {
       if (onProgress) onProgress(ownMoveCount);
 
-      const before = await evaluatePosition(beforeFen, 5);
-      const after = await evaluatePosition(afterFen, 5);
+      // Allow the browser to update the visible progress.
+      await new Promise(resolve => setTimeout(resolve, 0));
+
+      const before = await evaluatePosition(beforeFen, 6);
+      const after = await evaluatePosition(afterFen, 6);
 
       const beforeScore = scoreToCp(before.score);
       const afterScore = -scoreToCp(after.score);
 
       const loss = Math.max(0, (beforeScore - afterScore) / 100);
-      const best = before.bestmove === uci;
 
       rows.push({
         number: i + 1,
@@ -1006,15 +932,13 @@ async function analysePGNFast(pgn, onProgress) {
         afterFen,
         bestmove: before.bestmove,
         loss,
-        category: classifyMove(loss, best)
+        category: classifyMove(loss, before.bestmove === uci)
       });
     }
   }
 
   return rows;
 }
-
-let resultForCurrentGameWhite = true;
 
 window.massAnalyse = async function () {
   if (massAnalysisRunning) return;
@@ -1036,41 +960,52 @@ window.massAnalyse = async function () {
 
   const button = $("#massAnalyseButton");
   const progress = $("#massAnalyseProgress");
+  const bar = $("#massAnalysisBar");
 
   if (button) {
     button.disabled = true;
     button.textContent = "Scanning games…";
   }
 
-  if (progress) {
-    progress.textContent = "Preparing your 100-game scan…";
-  }
+  if (progress) progress.textContent = "Preparing scan…";
+  if (bar) bar.style.width = "0%";
 
   try {
     for (let gameIndex = 0; gameIndex < batch.length; gameIndex++) {
       const game = batch[gameIndex];
       const info = resultFor(game, window.playerName);
-
-      resultForCurrentGameWhite = info.white;
+      const mineColor = info.white ? "w" : "b";
 
       if (progress) {
         progress.textContent =
-          `Scanning game ${gameIndex + 1} of ${batch.length}: ${info.opponent}`;
+          `Game ${gameIndex + 1}/${batch.length} · ${info.opponent}`;
       }
 
-      try {
-        const rows = await analysePGNFast(game.pgn, () => {});
+      if (bar) {
+        bar.style.width = `${(gameIndex / batch.length) * 100}%`;
+      }
 
-        const mineColor = info.white ? "w" : "b";
-        const mine = rows.filter(m => m.color === mineColor);
+      await new Promise(resolve => setTimeout(resolve, 0));
+
+      try {
+        const rows = await analysePGNFast(
+          game.pgn,
+          mineColor,
+          move => {
+            if (progress) {
+              progress.textContent =
+                `Game ${gameIndex + 1}/${batch.length} · Your move ${move}`;
+            }
+          }
+        );
 
         const counts = Object.fromEntries(
           moveCategories.map(category => [category, 0])
         );
 
-        mine.forEach(move => counts[move.category]++);
+        rows.forEach(move => counts[move.category]++);
 
-        const mistakes = mine.filter(move =>
+        const mistakes = rows.filter(move =>
           ["Inaccuracy", "Mistake", "Blunder", "Missed win"]
             .includes(move.category)
         );
@@ -1080,22 +1015,28 @@ window.massAnalyse = async function () {
           opening: pgnOpening(game.pgn || ""),
           result: info.result,
           opponent: info.opponent,
-          accuracy: getAccuracy(mine),
+          accuracy: getAccuracy(rows),
           counts,
           mistakes,
-          moves: mine.length
+          moves: rows.length
         });
       } catch (error) {
         console.warn("Could not scan game:", error);
       }
+
+      if (bar) {
+        bar.style.width =
+          `${((gameIndex + 1) / batch.length) * 100}%`;
+      }
     }
 
     massAnalysisResults = results;
+
     renderMassResults(results);
 
     if (progress) {
       progress.textContent =
-        `Finished scanning ${results.length} games.`;
+        `Finished! Scanned ${results.length} games.`;
     }
   } catch (error) {
     if (progress) progress.textContent = error.message;
@@ -1119,17 +1060,11 @@ function renderMassResults(results) {
   const totalGames = results.length;
   const allMoves = results.flatMap(result => result.mistakes);
 
-  const blunders = allMoves.filter(
-    m => m.category === "Blunder"
-  ).length;
+  const blunders = allMoves.filter(m => m.category === "Blunder").length;
+  const mistakes = allMoves.filter(m => m.category === "Mistake").length;
+  const inaccuracies = allMoves.filter(m => m.category === "Inaccuracy").length;
 
-  const mistakes = allMoves.filter(
-    m => m.category === "Mistake"
-  ).length;
-
-  const inaccuracies = allMoves.filter(
-    m => m.category === "Inaccuracy"
-  ).length;
+  const totalSampled = results.reduce((sum, game) => sum + game.moves, 0);
 
   const averageAccuracy = totalGames
     ? results.reduce((sum, game) => sum + game.accuracy, 0) / totalGames
@@ -1169,29 +1104,9 @@ function renderMassResults(results) {
     );
 
     return `
-      <div style="
-        display:flex;
-        justify-content:space-between;
-        align-items:center;
-        padding:9px;
-        border-bottom:1px solid var(--border,#333);
-      ">
-        <span style="
-          display:inline-flex;
-          align-items:center;
-          gap:8px;
-          color:${categoryColors[category]};
-        ">
-          <span style="
-            display:inline-flex;
-            width:23px;
-            height:23px;
-            align-items:center;
-            justify-content:center;
-            border-radius:7px;
-            background:${categoryColors[category]}22;
-          ">${moveIcons[category]}</span>
-          ${category}
+      <div style="display:flex;justify-content:space-between;align-items:center;padding:9px;border-bottom:1px solid var(--border,#333)">
+        <span style="display:inline-flex;align-items:center;gap:8px;color:${categoryColors[category]}">
+          ${moveIcons[category]} ${category}
         </span>
         <b>${count}</b>
       </div>
@@ -1205,42 +1120,34 @@ function renderMassResults(results) {
       <h2>Your last ${totalGames} games.</h2>
 
       <p class="muted">
-        Quick Stockfish scan · Depth 5 · Sampled moves ·
-        Estimated accuracy
+        Stockfish depth 6 · Every move you played · Estimated accuracy
       </p>
 
-      <div style="
-        display:grid;
-        grid-template-columns:repeat(auto-fit,minmax(145px,1fr));
-        gap:12px;
-        margin:20px 0;
-      ">
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:12px;margin:20px 0">
         <div class="focus-item">
           <small>Average estimated accuracy</small>
           <h2>${averageAccuracy.toFixed(1)}%</h2>
         </div>
-
         <div class="focus-item">
           <small>Blunders</small>
           <h2 style="color:${categoryColors.Blunder}">${blunders}</h2>
         </div>
-
         <div class="focus-item">
           <small>Mistakes</small>
           <h2 style="color:${categoryColors.Mistake}">${mistakes}</h2>
         </div>
-
         <div class="focus-item">
           <small>Inaccuracies</small>
           <h2 style="color:${categoryColors.Inaccuracy}">${inaccuracies}</h2>
         </div>
       </div>
 
-      <h3>Move category breakdown</h3>
+      <p class="muted">
+        ${totalSampled.toLocaleString()} of your moves evaluated across ${totalGames} games.
+      </p>
 
-      <div class="focus-item">
-        ${categorySummary}
-      </div>
+      <h3>Move category breakdown</h3>
+      <div class="focus-item">${categorySummary}</div>
 
       <h3 style="margin-top:25px">Opening weaknesses</h3>
 
@@ -1250,7 +1157,7 @@ function renderMassResults(results) {
           <small>
             ${opening.games} games ·
             ${opening.accuracy.toFixed(1)}% estimated accuracy ·
-            ${opening.mistakes} sampled mistakes
+            ${opening.mistakes} mistakes
           </small>
         </div>
       `).join("") : `
@@ -1266,42 +1173,30 @@ function renderMassResults(results) {
         .sort((a, b) => b.mistakes.length - a.mistakes.length)
         .slice(0, 20)
         .map(game => `
-          <div class="opening-row" style="
-            display:flex;
-            justify-content:space-between;
-            align-items:center;
-            gap:12px;
-          ">
+          <div class="opening-row" style="display:flex;justify-content:space-between;align-items:center;gap:12px">
             <div>
               <b>${escapeHTML(game.opponent)}</b>
               <small>
                 ${escapeHTML(game.opening)} ·
-                ${game.mistakes.length} sampled mistakes
+                ${game.mistakes.length} mistakes
               </small>
             </div>
-
-            <button class="action-btn"
-              onclick="openGame(${game.gameIndex})">
+            <button class="action-btn" onclick="openGame(${game.gameIndex})">
               Review
             </button>
           </div>
         `).join("") || `
-          <p class="muted">
-            No major mistakes were found in the sampled positions.
-          </p>
+          <p class="muted">No major mistakes were found in the evaluated positions.</p>
         `}
 
       <h3 style="margin-top:25px">Your practice priorities</h3>
-
       <div class="focus-item">
         <p>1. Review your biggest blunders first.</p>
         <p>2. Practise openings with your lowest estimated accuracy.</p>
         <p>3. Revisit recurring mistake positions using Deep Analyse.</p>
       </div>
 
-      <button class="action-btn"
-        onclick="showTab('overview')"
-        style="margin-top:20px">
+      <button class="action-btn" onclick="showTab('overview')" style="margin-top:20px">
         ← Dashboard
       </button>
     </div>
@@ -1337,9 +1232,12 @@ function showTab(tab) {
   $("#pageTitle").innerHTML = titles[tab] || titles.overview;
 
   if (tab === "overview") {
-    if (!games.length) {
-      $("#connectPanel").classList.remove("hidden");
-    }
+    if (!games.length) $("#connectPanel").classList.remove("hidden");
+    return;
+  }
+
+  if (tab === "patterns" && massAnalysisResults.length) {
+    renderMassResults(massAnalysisResults);
     return;
   }
 
@@ -1348,23 +1246,20 @@ function showTab(tab) {
       <div class="tab-panel">
         <div class="eyebrow">GAME ANALYSIS</div>
         <h2>Understand every critical decision.</h2>
-        <p class="muted">
-          Choose an imported game to see its move-by-move analysis.
-        </p>
-        <button class="action-btn" onclick="showTab('overview')">
-          ← Back to dashboard
-        </button>
+        <p class="muted">Choose an imported game to see its move-by-move analysis.</p>
+        <button class="action-btn" onclick="showTab('overview')">← Back to dashboard</button>
       </div>
     `,
 
     patterns: `
       <div class="tab-panel">
         <div class="eyebrow">WEAKNESS DETECTION</div>
-        <h2>Find the habits behind your losses.</h2>
+        <h2>Your recurring weaknesses.</h2>
         <p class="muted">
-          Use Mass Analysis to scan sampled positions and identify
-          recurring move-quality problems.
+          Run Mass Analysis from your dashboard to identify recurring mistakes
+          and opening weaknesses.
         </p>
+        <button class="primary" onclick="showTab('overview')">Go to dashboard</button>
       </div>
     `,
 
@@ -1372,17 +1267,11 @@ function showTab(tab) {
       <div class="tab-panel">
         <div class="eyebrow">OPENING LAB · PUBLIC DATA</div>
         <h2>Explore opening lines.</h2>
-        <p class="muted">
-          Query Lichess's public opening explorer using a FEN position.
-        </p>
+        <p class="muted">Query Lichess's public opening explorer using a FEN position.</p>
 
         <div class="input-row">
-          <input id="fenInput"
-            value="rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1">
-
-          <button class="primary" onclick="lookupOpening()">
-            Explore position
-          </button>
+          <input id="fenInput" value="rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1">
+          <button class="primary" onclick="lookupOpening()">Explore position</button>
         </div>
 
         <div id="openingResults">
@@ -1427,10 +1316,7 @@ window.lookupOpening = async () => {
       "&moves=12";
 
     const r = await fetch(url);
-
-    if (!r.ok) {
-      throw new Error("Explorer request failed");
-    }
+    if (!r.ok) throw new Error("Explorer request failed");
 
     const d = await r.json();
     const total = d.white + d.draws + d.black;
@@ -1453,11 +1339,7 @@ window.lookupOpening = async () => {
             · ${m.black} black wins
           </small>
         </div>
-      `).join("") || `
-        <p class="muted">
-          No explorer lines returned for this position.
-        </p>
-      `}
+      `).join("") || '<p class="muted">No explorer lines returned for this position.</p>'}
     `;
   } catch (e) {
     out.innerHTML = `
