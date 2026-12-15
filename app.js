@@ -73,6 +73,7 @@ let trainerOriginalLine=[];
 let trainerOriginalLineIndex=0;
 let dailyPuzzleStartFen=null;
 let dailyPuzzleTheme='mix';
+let dailyPuzzleSelectedSquare=null;
 let openingPractice = null;
 let chickenMessages = [];
 let activeTab = "dashboard";
@@ -892,33 +893,24 @@ function pieceImage(piece) {
   return `${PIECE_BASE}${piece.color==="w"?"w":"b"}${code}.svg`;
 }
 
-function renderBoard(chess, options = {}) {
-  if (!chess) return "";
-  const orientation = options.orientation || "white";
-  const selected = options.selected || null;
-  const targets = options.targets || [];
-  const interactive = !!options.interactive;
-  const files = orientation === "black"
-    ? ["h", "g", "f", "e", "d", "c", "b", "a"]
-    : ["a", "b", "c", "d", "e", "f", "g", "h"];
-  const ranks = orientation === "black"
-    ? [1, 2, 3, 4, 5, 6, 7, 8]
-    : [8, 7, 6, 5, 4, 3, 2, 1];
 
-  let html = `<div class="eg-board" style="background-image:url('${BOARD_IMAGE}');background-size:cover">`;
-  ranks.forEach((rank, row) => files.forEach((file, col) => {
-    const square = `${file}${rank}`;
-    const piece = chess.get(square);
-    const light = (row + col) % 2 === 0;
-    html += `
-      <div class="eg-square ${light ? "light" : "dark"} ${selected === square ? "selected" : ""} ${targets.includes(square) ? "target" : ""}"
-        data-square="${square}" ${interactive ? 'role="button" tabindex="0"' : ""} ${interactive && piece ? 'draggable="true"' : ""}>
-        ${piece ? `<img draggable="false" alt="${piece.color}${piece.type}" src="${pieceImage(piece)}">` : ""}
-        ${col === 0 ? `<span class="coordinate">${rank}</span>` : ""}
-        ${row === 7 ? `<span class="coordinate" style="left:auto;right:3px;top:2px;bottom:auto">${file}</span>` : ""}
-      </div>`;
+function renderBoard(chess, options = {}) {
+  if(!chess)return "";
+  const orientation=options.orientation||"white",selected=options.selected||null,targets=options.targets||[];
+  const interactive=!!options.interactive,lastMove=options.lastMove||null,moveAnnotation=options.moveAnnotation||"";
+  const files=orientation==="black"?["h","g","f","e","d","c","b","a"]:["a","b","c","d","e","f","g","h"];
+  const ranks=orientation==="black"?[1,2,3,4,5,6,7,8]:[8,7,6,5,4,3,2,1];
+  let html='<div class="eg-board" style="background-image:url(\''+BOARD_IMAGE+'\');background-size:cover">';
+  ranks.forEach((rank,row)=>files.forEach((file,col)=>{
+    const square=file+rank,piece=chess.get(square),light=(row+col)%2===0;
+    html+='<div class="eg-square '+(light?'light':'dark')+' '+(selected===square?'selected':'')+' '+(targets.includes(square)?'target':'')+' '+(lastMove&&(lastMove.from===square||lastMove.to===square)?'last-move':'')+'" data-square="'+square+'" '+(interactive?'role="button" tabindex="0"':'')+' '+(interactive&&piece?'draggable="true"':'')+'>';
+    if(piece)html+='<img draggable="false" alt="'+piece.color+piece.type+'" src="'+pieceImage(piece)+'">';
+    if(moveAnnotation&&lastMove&&lastMove.to===square)html+='<span class="eg-move-symbol">'+escapeHTML(moveAnnotation)+'</span>';
+    if(col===0)html+='<span class="coordinate">'+rank+'</span>';
+    if(row===7)html+='<span class="coordinate" style="left:auto;right:3px;top:2px;bottom:auto">'+file+'</span>';
+    html+='</div>';
   }));
-  return html + "</div>";
+  return html+'</div>';
 }
 
 function bindBoardClicks(container, callback) {
@@ -1132,41 +1124,41 @@ async function loadDailyPuzzle() {
       });
     }
 
-    dailyPuzzleMoves=data.puzzle?.solution||[];dailyPuzzleIndex=0;dailyPuzzleStartFen=dailyPuzzleChess.fen();renderDailyPuzzle();
+    dailyPuzzleMoves=data.puzzle?.solution||[];dailyPuzzleIndex=0;dailyPuzzleSelectedSquare=null;dailyPuzzleStartFen=dailyPuzzleChess.fen();renderDailyPuzzle();
   } catch (error) {
     console.error(error);
     if (target) target.innerHTML = "<p class='eg-muted'>Today's puzzle couldn't be loaded. Please try again later.</p>";
   }
 }
 
+
 function renderDailyPuzzle() {
-  const target = $("#dailyPuzzleContent");
-  if (!target || !dailyPuzzleChess) return;
-
-  target.innerHTML = `
-    <div class="eg-card">
-      <div class="eg-puzzle-head"><span class="eyebrow">UNLIMITED TACTICS</span><h3>Fresh chess puzzle</h3><p class="eg-muted">New Lichess puzzle every time. No daily limit and no personal-game puzzles.</p></div>
-      <div class="eg-row eg-puzzle-controls"><select id="dailyPuzzleTheme"><option value="mix">Mixed tactics</option><option value="mateIn1">Mate in 1</option><option value="mateIn2">Mate in 2</option><option value="mateIn3">Mate in 3</option><option value="fork">Forks</option><option value="pin">Pins</option><option value="skewer">Skewers</option><option value="sacrifice">Sacrifices</option><option value="discoveredAttack">Discovered attacks</option></select><button class="eg-button" id="dailyNewBtn">New puzzle ↗</button></div>
-      ${renderBoard(dailyPuzzleChess,{orientation:dailyPuzzleChess.turn()==="b"?"black":"white",interactive:true})}
-      <div id="dailyPuzzleFeedback" class="eg-muted" style="margin:10px 0"></div>
-      <div class="eg-row"><button class="eg-button secondary" id="dailyRevealBtn">Reveal solution</button><button class="eg-button secondary" id="dailyResetBtn">Reset position</button></div>
-    </div>`;
-
+  const target=$("#dailyPuzzleContent");if(!target||!dailyPuzzleChess)return;
+  const targets=dailyPuzzleSelectedSquare?dailyPuzzleChess.moves({square:dailyPuzzleSelectedSquare,verbose:true}).map(m=>m.to):[];
+  target.innerHTML=`
+    <div class="eg-card"><div class="eg-puzzle-head"><span class="eyebrow">UNLIMITED TACTICS</span><h3>Fresh chess puzzle</h3><p class="eg-muted">New Lichess puzzle every time. No daily limit and no personal-game puzzles.</p></div>
+    <div class="eg-row eg-puzzle-controls"><select id="dailyPuzzleTheme"><option value="mix">Mixed tactics</option><option value="mateIn1">Mate in 1</option><option value="mateIn2">Mate in 2</option><option value="mateIn3">Mate in 3</option><option value="fork">Forks</option><option value="pin">Pins</option><option value="skewer">Skewers</option><option value="sacrifice">Sacrifices</option><option value="discoveredAttack">Discovered attacks</option></select><button class="eg-button" id="dailyNewBtn">New puzzle ↗</button></div>
+    ${renderBoard(dailyPuzzleChess,{orientation:dailyPuzzleChess.turn()==="b"?"black":"white",interactive:true,selected:dailyPuzzleSelectedSquare,targets})}
+    <div id="dailyPuzzleFeedback" class="eg-muted" style="margin:10px 0"></div><div class="eg-row"><button class="eg-button secondary" id="dailyRevealBtn">Reveal solution</button><button class="eg-button secondary" id="dailyResetBtn">Reset position</button></div></div>`;
   $("#dailyPuzzleTheme")?.addEventListener("change",e=>dailyPuzzleTheme=e.target.value);
   $("#dailyNewBtn")?.addEventListener("click",loadDailyPuzzle);
   bindBoardClicks(target,onDailyPuzzleSquareClick);
   $("#dailyRevealBtn")?.addEventListener("click",()=>setText("#dailyPuzzleFeedback",dailyPuzzleMoves.length?"Solution (UCI): "+dailyPuzzleMoves.join(" "):"No solution was provided."));
-  $("#dailyResetBtn")?.addEventListener("click",()=>{const c=safeChess();if(c&&dailyPuzzleStartFen){c.load(dailyPuzzleStartFen);dailyPuzzleChess=c;dailyPuzzleIndex=0;renderDailyPuzzle();}});
+  $("#dailyResetBtn")?.addEventListener("click",()=>{const c=safeChess();if(c&&dailyPuzzleStartFen){c.load(dailyPuzzleStartFen);dailyPuzzleChess=c;dailyPuzzleIndex=0;dailyPuzzleSelectedSquare=null;renderDailyPuzzle();}});
 }
-
 function onDailyPuzzleSquareClick(square){
- if(!dailyPuzzleChess||!dailyPuzzleMoves.length)return;
- const expected=dailyPuzzleMoves[dailyPuzzleIndex];if(!expected)return;
- if(!dailyPuzzleChess._egSelected){const p=dailyPuzzleChess.get(square);if(p&&p.color===dailyPuzzleChess.turn())dailyPuzzleChess._egSelected=square;}
- else{const from=dailyPuzzleChess._egSelected,uci=from+square;
- if(uci===expected.slice(0,4)){const m=dailyPuzzleChess.move({from,to:square,promotion:expected[4]||"q"});dailyPuzzleChess._egSelected=null;if(m){dailyPuzzleIndex++;if(dailyPuzzleIndex<dailyPuzzleMoves.length){const reply=dailyPuzzleMoves[dailyPuzzleIndex++];if(reply)dailyPuzzleChess.move({from:reply.slice(0,2),to:reply.slice(2,4),promotion:reply[4]||"q"});}setText("#dailyPuzzleFeedback",dailyPuzzleIndex>=dailyPuzzleMoves.length?"Correct! Puzzle solved.":"Correct. Continue the line.");}}
- else{dailyPuzzleChess._egSelected=null;setText("#dailyPuzzleFeedback","Not that move. Try again.");}}
- renderDailyPuzzle();
+  if(!dailyPuzzleChess||!dailyPuzzleMoves.length)return;
+  const expected=dailyPuzzleMoves[dailyPuzzleIndex];if(!expected)return;
+  const piece=dailyPuzzleChess.get(square);
+  if(!dailyPuzzleSelectedSquare){if(piece&&piece.color===dailyPuzzleChess.turn()){dailyPuzzleSelectedSquare=square;renderDailyPuzzle();}return;}
+  if(piece&&piece.color===dailyPuzzleChess.turn()){dailyPuzzleSelectedSquare=square;renderDailyPuzzle();return;}
+  const from=dailyPuzzleSelectedSquare;dailyPuzzleSelectedSquare=null;
+  if(from+square!==expected.slice(0,4)){setText("#dailyPuzzleFeedback","Not that move. Try again.");renderDailyPuzzle();return;}
+  const played=dailyPuzzleChess.move({from,to:square,promotion:expected[4]||"q"});
+  if(!played){setText("#dailyPuzzleFeedback","That move is not legal. Try again.");renderDailyPuzzle();return;}
+  dailyPuzzleIndex++;
+  if(dailyPuzzleIndex<dailyPuzzleMoves.length){const reply=dailyPuzzleMoves[dailyPuzzleIndex++];if(reply)dailyPuzzleChess.move({from:reply.slice(0,2),to:reply.slice(2,4),promotion:reply[4]||"q"});}
+  setText("#dailyPuzzleFeedback",dailyPuzzleIndex>=dailyPuzzleMoves.length?"Correct! Puzzle solved.":"Correct. Continue the line.");renderDailyPuzzle();
 }
 
 /* ---------------- Game list and viewer ---------------- */
@@ -1239,24 +1231,20 @@ function renderGameViewer() {
     const move = moveList[i];
     chess.move({ from: move.from, to: move.to, promotion: move.promotion || "q" });
   }
+
   gameBoardChess = chess;
-
-  target.innerHTML = `
+  const previousMove=gameBoardPly>0?moveList[gameBoardPly-1]:null;
+  const analysedMove=currentGameAnalysis?.moves?.find(item=>item.ply===gameBoardPly-1);
+  const moveAnnotation=analysedMove?classifyMoveIcon(analysedMove.category):"";
+  target.innerHTML=`
     <div class="eg-card">
-      <h3>${escapeHTML(getPlayerName(currentGame, "white"))} vs ${escapeHTML(getPlayerName(currentGame, "black"))}</h3>
-      <div id="viewerBoard">${renderBoard(chess, { orientation: "white" })}</div>
+      <h3>${escapeHTML(getPlayerName(currentGame,"white"))} vs ${escapeHTML(getPlayerName(currentGame,"black"))}</h3>
+      <div id="viewerBoard">${renderBoard(chess,{orientation:"white",lastMove:previousMove,moveAnnotation})}</div>
       <div class="eg-row" style="margin-top:12px">
-        <button class="eg-button secondary" id="viewerStart">Start</button>
-        <button class="eg-button secondary" id="viewerBack">Previous</button>
-        <button class="eg-button secondary" id="viewerForward">Next</button>
-        <button class="eg-button secondary" id="viewerEnd">End</button>
-        <button class="eg-button" id="analyseGameBtn">Analyse game</button>
+        <button class="eg-button secondary" id="viewerStart">Start</button><button class="eg-button secondary" id="viewerBack">Previous</button><button class="eg-button secondary" id="viewerForward">Next</button><button class="eg-button secondary" id="viewerEnd">End</button><button class="eg-button" id="analyseGameBtn">Analyse game</button>
       </div>
-      <p class="eg-muted">Move ${gameBoardPly} of ${moveList.length}</p>
-      <div id="analysisProgress" class="eg-muted"></div>
-      <div id="gameAnalysis"></div>
+      <p class="eg-muted">Move ${gameBoardPly} of ${moveList.length}</p><div id="analysisProgress" class="eg-muted"></div><div id="gameAnalysis"></div>
     </div>`;
-
   $("#viewerStart")?.addEventListener("click", () => setViewerPly(0));
   $("#viewerBack")?.addEventListener("click", () => setViewerPly(gameBoardPly - 1));
   $("#viewerForward")?.addEventListener("click", () => setViewerPly(gameBoardPly + 1));
