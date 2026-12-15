@@ -739,8 +739,9 @@ function countCategories(moves) {
 
 function estimateAccuracy(moves) {
   if(!moves?.length)return null;
-  const acpl=moves.reduce((s,m)=>s+Math.max(0,m.loss||0),0)/moves.length;
-  return clamp(103.1668*Math.exp(-0.04354*acpl)-3.1669,0,100);
+  const averagePawnLoss=moves.reduce((sum,m)=>sum+Math.max(0,Number(m.loss)||0),0)/moves.length;
+  // Transparent Endgame estimate, not Chess.com's proprietary accuracy formula.
+  return clamp(100*Math.exp(-0.32*Math.sqrt(averagePawnLoss)),0,100);
 }
 function renderGameAnalysis(result) {
   const target = $("#gameViewer #gameAnalysis") ||
