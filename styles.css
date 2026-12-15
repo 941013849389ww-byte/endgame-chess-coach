@@ -29,3 +29,20 @@ body{background:radial-gradient(ellipse at 68% -12%,#25404a 0,transparent 38%),l
 .eg-puzzle-head{padding:18px;border-radius:16px;background:linear-gradient(120deg,#1b3534,#172536);border:1px solid #b8ed7233}.eg-puzzle-head h3{margin:7px 0}.eg-puzzle-controls{margin:14px 0}.eg-puzzle-controls select{background:#152331;color:#e9f1f6;border:1px solid #34495c;border-radius:10px;padding:11px;min-width:170px}
 .eg-deep-hero{padding:27px;border-radius:18px;background:radial-gradient(circle at 85% 20%,#46684a88,transparent 36%),linear-gradient(120deg,#1b3534,#182536);border:1px solid #b8ed7233;margin:14px 0}.eg-deep-hero h3{font-size:clamp(23px,3vw,34px);margin:8px 0}.eg-deep-hero p{color:#b4c6c1;max-width:680px}
 .eg-brilliant{border-color:#b8ed7240;background:linear-gradient(135deg,#20352c,#131e28)}#brilliantsContent,#deepDiveContent{display:grid;gap:14px}
+
+/* Refined controls, opening lines, puzzle feedback and move symbols */
+.eg-board .eg-square{transition:background-color .12s ease,box-shadow .12s ease;touch-action:manipulation;user-select:none}
+.eg-square.last-move{background-image:linear-gradient(#c9ed6c55,#c9ed6c55)}
+.eg-square .eg-move-symbol{position:absolute;z-index:4;top:2px;right:3px;min-width:23px;height:23px;padding:0 4px;display:grid;place-items:center;border-radius:7px;background:#102019;color:#d5ff9b;border:1px solid #d5ff9b99;font:900 13px 'DM Mono';box-shadow:0 2px 8px #0008;pointer-events:none}
+.eg-opening-choice{width:100%;display:flex;justify-content:space-between;align-items:center;text-align:left;color:var(--text);background:#121e2a;border:1px solid #ffffff12;border-radius:12px;padding:14px 16px;cursor:pointer;transition:transform .16s,border-color .16s,background .16s}
+.eg-opening-choice:hover{transform:translateY(-2px);border-color:#b8ed7270;background:#1a2a35}
+.eg-opening-choice small{display:block;color:var(--muted);margin-top:5px;font-size:10px}
+.eg-opening-arrow{color:var(--lime);font-size:11px;font-weight:800;white-space:nowrap}
+.eg-opening-mainline{margin-top:14px}
+.eg-opening-mainline-card{padding:18px;border:1px solid #b8ed7240;border-radius:14px;background:linear-gradient(130deg,#1c302c,#152331)}
+.eg-opening-moves{margin:12px 0;padding:13px;border-radius:10px;background:#0b141d;color:#d8f4b4;font:600 13px/2 'DM Mono';overflow-wrap:anywhere}
+.eg-ai-result{white-space:pre-wrap;line-height:1.8;color:#e5edf2;font-size:13px}
+.eg-card,.stat-card,.panel,.weakness-card,.trainer-card{transition:border-color .18s ease,transform .18s ease,box-shadow .18s ease}
+.eg-card:hover{border-color:#ffffff24}
+.eg-button:focus-visible,.primary:focus-visible,.nav:focus-visible,.eg-opening-choice:focus-visible{outline:2px solid var(--lime);outline-offset:3px}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;transition:none!important;animation:none!important}}
