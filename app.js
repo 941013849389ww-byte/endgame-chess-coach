@@ -31,6 +31,12 @@ function startStockfish() {
 
 startStockfish();
 function evaluatePosition(fen, depth = 12) {
+   window.testEngine = async () => {
+  const result = await evaluatePosition(
+    "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+  );
+  console.log("Position evaluation:", result);
+};
   return new Promise((resolve, reject) => {
     if (!engineReady) {
       reject(new Error("Stockfish is not ready."));
