@@ -68,6 +68,10 @@ let dailyPuzzle = null;
 let dailyPuzzleChess = null;
 let dailyPuzzleMoves = [];
 let dailyPuzzleIndex = 0;
+let trainerOriginalLine=[];
+let trainerOriginalLineIndex=0;
+let dailyPuzzleStartFen=null;
+let dailyPuzzleTheme='mix';
 let openingPractice = null;
 let chickenMessages = [];
 let activeTab = "dashboard";
@@ -81,7 +85,7 @@ const engineCache = new Map();
 const gameHeaderCache = new WeakMap();
 
 const ENGINE_CACHE_LIMIT = 2500;
-const SCAN_GAME_LIMIT = 20;
+const SCAN_GAME_LIMIT = Infinity;
 
 /* ---------------- Helpers ---------------- */
 
@@ -785,8 +789,8 @@ async function runWeaknessScan() {
     savePuzzles();
     renderWeaknessReport();
     renderPersonalPuzzles();
-    renderStatistics();
-    showMessage("Your weakness scan is complete.", "success");
+    renderStatistics();renderBrilliants();renderDeepDive();
+    showMessage("Full game scan complete.", "success");
   } catch (error) {
     console.error(error);
     showMessage(error.message || "Weakness scan failed.", "error");
@@ -871,7 +875,7 @@ function renderBoard(chess, options = {}) {
     const light = (row + col) % 2 === 0;
     html += `
       <div class="eg-square ${light ? "light" : "dark"} ${selected === square ? "selected" : ""} ${targets.includes(square) ? "target" : ""}"
-        data-square="${square}" ${interactive ? 'role="button" tabindex="0"' : ""}>
+        data-square="${square}" ${interactive ? 'role="button" tabindex="0"' : ""} ${interactive && piece ? 'draggable="true"' : ""}>
         ${piece ? `<img draggable="false" alt="${piece.color}${piece.type}" src="${pieceImage(piece)}">` : ""}
         ${col === 0 ? `<span class="coordinate">${rank}</span>` : ""}
         ${row === 7 ? `<span class="coordinate" style="left:auto;right:3px;top:2px;bottom:auto">${file}</span>` : ""}
@@ -884,6 +888,9 @@ function bindBoardClicks(container, callback) {
   if (!container) return;
   container.querySelectorAll(".eg-square").forEach(square => {
     square.addEventListener("click", () => callback(square.dataset.square));
+    square.addEventListener("dragstart",event=>{if(!square.querySelector("img")){event.preventDefault();return;}event.dataTransfer.setData("text/plain",square.dataset.square);event.dataTransfer.effectAllowed="move";});
+    square.addEventListener("dragover",event=>{event.preventDefault();});
+    square.addEventListener("drop",event=>{event.preventDefault();const from=event.dataTransfer.getData("text/plain");if(from&&from!==square.dataset.square){callback(from);callback(square.dataset.square);}});
     square.addEventListener("keydown", event => {
       if (event.key === "Enter" || event.key === " ") {
         event.preventDefault();
@@ -902,6 +909,7 @@ function renderStaticGameBoard(chess, orientation = "white", selector = "#gameBo
 
 function startTrainerPuzzle(puzzle) {
   if (!puzzle) return;
+  trainerOriginalLine=[];trainerOriginalLineIndex=0;
   currentTrainerPuzzle = puzzle;
   selectedTrainerSquare = null;
   trainerLegalTargets = [];
@@ -937,10 +945,8 @@ function renderTrainer() {
         orientation, selected: selectedTrainerSquare,
         targets: trainerLegalTargets, interactive: true
       })}
-      <div class="eg-move-list">
-        <span class="eg-move">Your original move: ${escapeHTML(currentTrainerPuzzle.san || "—")}</span>
-        <span class="eg-move">Find a stronger continuation without revealing the answer.</span>
-      </div>
+      <div class="eg-move-list"><span class="eg-move">Your original move: ${escapeHTML(currentTrainerPuzzle.san || "—")}</span><span class="eg-move">Position loss: ${Number(currentTrainerPuzzle.loss||0).toFixed(2)} pawns</span></div>
+      <div id="trainerOriginalLinePanel" class="eg-original-line" hidden><strong>Original game replay</strong><p id="trainerOriginalLineText" class="eg-muted">Step through the moves you actually played.</p><button class="eg-button secondary" id="trainerOriginalNextBtn">Next original move</button></div>
       <p id="trainerFeedback" class="eg-muted"></p>
       <div class="eg-row" style="margin-top:12px">
         <button class="eg-button" id="trainerTryBtn">Try yourself</button>
@@ -955,6 +961,7 @@ function renderTrainer() {
   $("#trainerHintBtn")?.addEventListener("click", showTrainerHint);
   $("#trainerShowBtn")?.addEventListener("click", showTrainerBestMove);
   $("#trainerLineBtn")?.addEventListener("click", showTrainerLine);
+  $("#trainerOriginalNextBtn")?.addEventListener("click", advanceTrainerOriginalLine);
   $("#trainerNextBtn")?.addEventListener("click", nextTrainerPuzzle);
   $("#trainerTryBtn")?.addEventListener("click", () =>
     setText("#trainerFeedback", "Select one of your pieces, then choose a highlighted destination square."));
@@ -1011,9 +1018,18 @@ function showTrainerBestMove() {
 }
 
 function showTrainerLine() {
-  if (!currentTrainerPuzzle) return;
-  const line = currentTrainerPuzzle.bestLine || [];
-  setText("#trainerFeedback", `Engine line: ${line.length ? line.slice(0, 8).join(" ") : currentTrainerPuzzle.bestMove || "No continuation was saved."}`);
+  if(!currentTrainerPuzzle||!currentTrainerGame)return setText("#trainerFeedback","Original game PGN is unavailable.");
+  const original=parseGame(currentTrainerGame);if(!original)return setText("#trainerFeedback","Could not replay original PGN.");
+  const history=original.history({verbose:true}),start=safeChess();if(!start)return;
+  for(let i=0;i<currentTrainerPly;i++){const m=history[i];if(m)start.move({from:m.from,to:m.to,promotion:m.promotion||"q"});}
+  currentTrainerChess=start;trainerOriginalLine=history.slice(currentTrainerPly,currentTrainerPly+10);trainerOriginalLineIndex=0;
+  renderTrainer();const panel=$("#trainerOriginalLinePanel");if(panel)panel.hidden=false;advanceTrainerOriginalLine();
+}
+function advanceTrainerOriginalLine(){
+  if(!trainerOriginalLine.length||trainerOriginalLineIndex>=trainerOriginalLine.length)return setText("#trainerOriginalLineText","End of the original game sequence.");
+  const m=trainerOriginalLine[trainerOriginalLineIndex++],played=currentTrainerChess.move({from:m.from,to:m.to,promotion:m.promotion||"q"});if(!played)return;
+  renderTrainer();const panel=$("#trainerOriginalLinePanel");if(panel)panel.hidden=false;
+  setText("#trainerOriginalLineText","Move "+trainerOriginalLineIndex+": "+(played.color==="w"?"White":"Black")+" played "+played.san+".");
 }
 
 function nextTrainerPuzzle() {
@@ -1054,11 +1070,15 @@ function renderPersonalPuzzles() {
 /* ---------------- Daily Lichess puzzle ---------------- */
 
 async function loadDailyPuzzle() {
-  const target = $("#dailyPuzzleContent");
-  if (target) target.innerHTML = "<p>Loading today's puzzle...</p>";
-
+  const target=$("#dailyPuzzleContent");if(target)target.innerHTML="<p>Finding a fresh puzzle...</p>";
   try {
-    const data = await fetchJSON("https://lichess.org/api/puzzle");
+    let data=null;
+    for(let attempt=0;attempt<8;attempt++){
+      const candidate=await fetchJSON("https://lichess.org/api/puzzle/next");
+      const wanted=dailyPuzzleTheme;
+      if(wanted==="mix"||(candidate.puzzle?.themes||[]).includes(wanted)){data=candidate;break;}
+    }
+    if(!data)throw new Error("Couldn't find a puzzle in that theme. Try Mixed tactics.");
     dailyPuzzle = data;
     const game = safeChess();
     if (!game || !data.game?.pgn) throw new Error("Puzzle PGN was missing.");
@@ -1075,9 +1095,7 @@ async function loadDailyPuzzle() {
       });
     }
 
-    dailyPuzzleMoves = data.puzzle?.solution || [];
-    dailyPuzzleIndex = 0;
-    renderDailyPuzzle();
+    dailyPuzzleMoves=data.puzzle?.solution||[];dailyPuzzleIndex=0;dailyPuzzleStartFen=dailyPuzzleChess.fen();renderDailyPuzzle();
   } catch (error) {
     console.error(error);
     if (target) target.innerHTML = "<p class='eg-muted'>Today's puzzle couldn't be loaded. Please try again later.</p>";
@@ -1090,22 +1108,28 @@ function renderDailyPuzzle() {
 
   target.innerHTML = `
     <div class="eg-card">
-      <h3>Daily chess puzzle</h3>
-      <p class="eg-muted">Find the best move. The position is supplied by Lichess.</p>
-      ${renderBoard(dailyPuzzleChess, { orientation: dailyPuzzleChess.turn() === "b" ? "black" : "white" })}
+      <div class="eg-puzzle-head"><span class="eyebrow">UNLIMITED TACTICS</span><h3>Fresh chess puzzle</h3><p class="eg-muted">New Lichess puzzle every time. No daily limit and no personal-game puzzles.</p></div>
+      <div class="eg-row eg-puzzle-controls"><select id="dailyPuzzleTheme"><option value="mix">Mixed tactics</option><option value="mateIn1">Mate in 1</option><option value="mateIn2">Mate in 2</option><option value="mateIn3">Mate in 3</option><option value="fork">Forks</option><option value="pin">Pins</option><option value="skewer">Skewers</option><option value="sacrifice">Sacrifices</option><option value="discoveredAttack">Discovered attacks</option></select><button class="eg-button" id="dailyNewBtn">New puzzle ↗</button></div>
+      ${renderBoard(dailyPuzzleChess,{orientation:dailyPuzzleChess.turn()==="b"?"black":"white",interactive:true})}
       <div id="dailyPuzzleFeedback" class="eg-muted" style="margin:10px 0"></div>
-      <div class="eg-row">
-        <button class="eg-button" id="dailyRevealBtn">Reveal solution</button>
-        <button class="eg-button secondary" id="dailyResetBtn">Reset puzzle</button>
-      </div>
+      <div class="eg-row"><button class="eg-button secondary" id="dailyRevealBtn">Reveal solution</button><button class="eg-button secondary" id="dailyResetBtn">Reset position</button></div>
     </div>`;
 
-  $("#dailyRevealBtn")?.addEventListener("click", () => {
-    setText("#dailyPuzzleFeedback", dailyPuzzleMoves.length
-      ? `Solution: ${dailyPuzzleMoves.join(" ")}`
-      : "No solution was provided.");
-  });
-  $("#dailyResetBtn")?.addEventListener("click", loadDailyPuzzle);
+  $("#dailyPuzzleTheme")?.addEventListener("change",e=>dailyPuzzleTheme=e.target.value);
+  $("#dailyNewBtn")?.addEventListener("click",loadDailyPuzzle);
+  bindBoardClicks(target,onDailyPuzzleSquareClick);
+  $("#dailyRevealBtn")?.addEventListener("click",()=>setText("#dailyPuzzleFeedback",dailyPuzzleMoves.length?"Solution (UCI): "+dailyPuzzleMoves.join(" "):"No solution was provided."));
+  $("#dailyResetBtn")?.addEventListener("click",()=>{const c=safeChess();if(c&&dailyPuzzleStartFen){c.load(dailyPuzzleStartFen);dailyPuzzleChess=c;dailyPuzzleIndex=0;renderDailyPuzzle();}});
+}
+
+function onDailyPuzzleSquareClick(square){
+ if(!dailyPuzzleChess||!dailyPuzzleMoves.length)return;
+ const expected=dailyPuzzleMoves[dailyPuzzleIndex];if(!expected)return;
+ if(!dailyPuzzleChess._egSelected){const p=dailyPuzzleChess.get(square);if(p&&p.color===dailyPuzzleChess.turn())dailyPuzzleChess._egSelected=square;}
+ else{const from=dailyPuzzleChess._egSelected,uci=from+square;
+ if(uci===expected.slice(0,4)){const m=dailyPuzzleChess.move({from,to:square,promotion:expected[4]||"q"});dailyPuzzleChess._egSelected=null;if(m){dailyPuzzleIndex++;if(dailyPuzzleIndex<dailyPuzzleMoves.length){const reply=dailyPuzzleMoves[dailyPuzzleIndex++];if(reply)dailyPuzzleChess.move({from:reply.slice(0,2),to:reply.slice(2,4),promotion:reply[4]||"q"});}setText("#dailyPuzzleFeedback",dailyPuzzleIndex>=dailyPuzzleMoves.length?"Correct! Puzzle solved.":"Correct. Continue the line.");}}
+ else{dailyPuzzleChess._egSelected=null;setText("#dailyPuzzleFeedback","Not that move. Try again.");}}
+ renderDailyPuzzle();
 }
 
 /* ---------------- Game list and viewer ---------------- */
@@ -1371,8 +1395,7 @@ function renderStatistics() {
   if (!target) return;
 
   if (!allMoveAnalyses.length) {
-    target.innerHTML = `<div class="eg-card"><h3>Your statistics</h3>
-      <p class="eg-muted">Run a weakness scan to generate statistics from your own games.</p></div>`;
+    target.innerHTML=`<div class="eg-grid"><div class="stat-card"><span>GAMES IMPORTED</span><strong>${games.length}</strong></div><div class="stat-card"><span>GAMES ANALYSED</span><strong>0</strong></div></div><div class="eg-card"><p class="eg-muted">Run a full game scan to build your statistics.</p></div>`;
     return;
   }
 
@@ -1393,6 +1416,7 @@ function renderStatistics() {
   const averageLoss = allMoveAnalyses.reduce((sum, item) => sum + item.loss, 0) / allMoveAnalyses.length;
   target.innerHTML = `
     <div class="eg-grid">
+      <div class="stat-card"><div class="eg-muted">Games analysed</div><strong style="font-size:26px">${analysedGames.length}</strong></div>
       <div class="stat-card"><div class="eg-muted">Moves analysed</div><strong style="font-size:26px">${allMoveAnalyses.length}</strong></div>
       <div class="stat-card"><div class="eg-muted">Average evaluation loss</div><strong style="font-size:26px">${averageLoss.toFixed(2)}</strong><div class="eg-muted">pawns per move</div></div>
       <div class="stat-card"><div class="eg-muted">Mistakes and blunders</div><strong style="font-size:26px">${categories.Mistake + categories.Blunder}</strong></div>
@@ -1410,6 +1434,20 @@ function renderStatistics() {
           <strong>${data.moves ? (data.loss / data.moves).toFixed(2) : "0.00"}</strong>
         </div>`).join("")}
     </div>`;
+}
+
+
+function renderBrilliants(){
+ const t=$("#brilliantsContent");if(!t)return;const items=allMoveAnalyses.filter(m=>m.category==="Brilliant");
+ t.innerHTML=items.length?items.map(m=>'<article class="eg-card eg-brilliant"><span class="eg-badge Brilliant">BRILLIANT CANDIDATE</span><h3>'+escapeHTML(m.san)+' · Move '+m.moveNumber+'</h3><p class="eg-muted">'+escapeHTML(m.opening)+' · '+Number(m.loss||0).toFixed(2)+' pawn loss</p><p>'+escapeHTML(m.explanation||"Engine candidate.")+'</p><button class="eg-button secondary" data-brilliant-study="'+escapeHTML(m.id||String(m.gameDate)+"-"+String(m.ply))+'">Study position</button></article>').join(""):'<div class="eg-card"><h3>No brilliant candidates yet</h3><p class="eg-muted">Run a game scan to populate this page. Candidate labels are heuristic, not Chess.com official labels.</p></div>';
+ t.querySelectorAll("[data-brilliant-study]").forEach(b=>b.addEventListener("click",()=>openPuzzleById(b.dataset.brilliantStudy)));
+}
+function renderDeepDive(){
+ const t=$("#deepDiveContent");if(!t)return;
+ if(!allMoveAnalyses.length){t.innerHTML='<div class="eg-card"><h3>Your improvement plan</h3><p class="eg-muted">Run a game scan to build a report from your games.</p><button class="eg-button" id="deepDiveScanBtn">Analyse my games</button></div>';$("#deepDiveScanBtn")?.addEventListener("click",runWeaknessScan);return;}
+ const phases=["Opening","Middlegame","Endgame"].map(name=>{const a=allMoveAnalyses.filter(m=>getGamePhase(m.moveNumber)===name);return{name,count:a.length,loss:a.reduce((s,m)=>s+m.loss,0)/Math.max(1,a.length)};}).sort((a,b)=>b.loss-a.loss),top=phases[0],cats=countCategories(allMoveAnalyses),errors=allMoveAnalyses.filter(m=>m.loss>=.3).sort((a,b)=>b.loss-a.loss).slice(0,5);
+ const tip=top.name==="Opening"?"Build a compact repertoire. Prioritise development, central control and king safety.":top.name==="Middlegame"?"Before each move, scan checks, captures and threats for both sides. Practise calculating forcing lines and identifying loose pieces.":"Study king activity, pawn breaks, opposition and converting extra material.";
+ t.innerHTML='<div class="eg-deep-hero"><span class="eyebrow">PERSONAL PERFORMANCE REPORT</span><h3>Where your next rating points are hiding</h3><p>Based on '+analysedGames.length+' analysed games and '+allMoveAnalyses.length+' of your moves.</p></div><div class="eg-grid"><div class="stat-card"><span>GAMES ANALYSED</span><strong>'+analysedGames.length+'</strong></div><div class="stat-card"><span>AVG. EVAL LOSS</span><strong>'+(allMoveAnalyses.reduce((s,m)=>s+m.loss,0)/allMoveAnalyses.length).toFixed(2)+'</strong><small>pawns per move</small></div><div class="stat-card"><span>BLUNDERS</span><strong>'+(cats.Blunder||0)+'</strong></div></div><div class="eg-card"><span class="eg-badge">TOP PRIORITY</span><h3>'+top.name+' play</h3><p>Your biggest average loss appears in the '+top.name.toLowerCase()+' ('+top.loss.toFixed(2)+' pawns across '+top.count+' moves).</p><p><b>Training focus:</b> '+tip+'</p></div><div class="eg-card"><h3>Phase breakdown</h3>'+phases.map(p=>'<div class="eg-line"><b>'+p.name+'</b><span>'+p.count+' moves</span><strong>'+p.loss.toFixed(2)+' pawns</strong></div>').join("")+'</div><div class="eg-card"><h3>Positions to revisit</h3>'+errors.map(m=>'<div class="eg-line"><div><b>'+escapeHTML(m.category)+' · '+escapeHTML(m.san)+'</b><div class="eg-muted">'+escapeHTML(m.opening)+' · move '+m.moveNumber+'</div><div class="eg-muted">'+escapeHTML(m.explanation)+'</div></div><strong>'+m.loss.toFixed(2)+'</strong></div>').join("")+'</div><div class="eg-card"><h3>Weekly improvement routine</h3><ol><li>15 minutes of tactics focused on recurring errors.</li><li>Review two positions from your games without the engine first.</li><li>Play slower games and check opponent threats before moving.</li><li>Re-scan to track improvement.</li></ol></div>';
 }
 
 /* ---------------- ChessChicken ---------------- */
@@ -1549,6 +1587,8 @@ function showTab(tabName) {
     if (currentTrainerPuzzle) renderTrainer();
   }
   if (tabName === "dailyPuzzle" && !dailyPuzzle) loadDailyPuzzle();
+  if (tabName === "brilliants") renderBrilliants();
+  if (tabName === "deepDive") renderDeepDive();
 }
 
 function bindNavigation() {
